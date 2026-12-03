@@ -178,8 +178,9 @@ def qualifications_prompt_block(profile: dict) -> str:
     lines = []
     if years is not None:
         lines.append(
-            f"- Years of experience: {raw_years}. If you state years, use exactly this number. "
-            "Never round up, never write a larger number, never write \"over\"/\"more than\" it."
+            "- Years of experience: do not state a number of years unless the resume text itself "
+            f"states one. If it does, never exceed {raw_years}, never round up, never write "
+            "\"over\"/\"more than\" it."
         )
     lines.append(
         "- Education: only the degrees and schools written in the candidate's resume. "

@@ -121,3 +121,10 @@ def test_role_titles_must_match():
     assert role_title_errors(good, ROLES) == []
     errors = role_title_errors("Account Executive at Acme Analytics\nGlobex - Co-Founder, Brand", ROLES)
     assert len(errors) == 1 and "Globex" in errors[0]
+
+
+def test_prompt_does_not_invite_a_year_count_the_resume_lacks():
+    from applypilot.scoring.qualifications import qualifications_prompt_block
+    block = qualifications_prompt_block(PROFILE)
+    assert "do not state a number of years unless the resume text itself states one" in block
+    assert "never exceed 4" in block
