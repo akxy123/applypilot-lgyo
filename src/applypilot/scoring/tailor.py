@@ -456,8 +456,8 @@ def tailor_resume(
     - The model returns structured JSON; code assembles the text.
     - Every attempt is a fresh conversation; earlier issues are noted.
     - Each attempt passes the review step: field validation, the skills
-      allowlist, verbatim qualifications, and the LLM judge (skipped only
-      when the first attempt is clean). A judge FAIL is a failure.
+      allowlist, verbatim qualifications, and the LLM judge. A judge FAIL is a
+      failure.
     - Escalation (Fix 13): after ``max_retries + 1`` failed attempts on the
       stage model (default 2 on sonnet), one attempt on opus if the daily
       opus cap allows; if that fails too, status is "manual_review".
@@ -545,11 +545,8 @@ def tailor_resume(
             avoid_notes.extend(qual_errors)
             return False
 
-        # LLM judge (review step). Skipped only on a clean first attempt.
-        if report["attempts"] == 1 and not validation.get("warnings"):
-            report["judge"] = {"passed": True, "verdict": "SKIP", "issues": "none",
-                               "raw": "skipped (clean first pass)"}
-            return True
+        # LLM judge (review step): every package is reviewed, including a clean
+        # first attempt, since field checks cannot see an invented claim.
         judge = judge_tailored_resume(resume_text, tailored, job.get("title", ""), profile)
         report["judge"] = judge
         if not judge["passed"]:

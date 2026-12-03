@@ -153,3 +153,10 @@ def test_status_shows_escalation_summary(conn, seed_job):
     escalation.try_escalate(conn, "https://example.com/job/s", "cover", "r", "sonnet")
     out = CliRunner().invoke(app, ["status"]).output
     assert "Escalations to opus today: 1/5" in out and "cover pending: 1" in out
+
+
+def test_judge_reviews_a_clean_first_attempt(conn, seed_job, tmp_path, monkeypatch):
+    job = seed_job(conn, url_suffix="clean", tailored_resume_path=None, cover_letter_path=None)
+    tailor, _models = _tailor_env(conn, tmp_path, monkeypatch, [GOOD])
+    _text, report = tailor.tailor_resume("Jordan Sample", job, {}, conn=conn)
+    assert report["judge"]["verdict"] == "FAIL" and report["status"] == "manual_review"

@@ -88,6 +88,8 @@ VOICE:
 - NEVER use "Also," to start a sentence. NEVER use "Furthermore," or "Additionally,".
 - Every sentence should contain either a number, a tool name, or a specific outcome. If it doesn't, cut it.
 - Read it out loud. If it sounds like a robot wrote it, rewrite it.
+- Keep the resume's order of jobs: never write "later" or "earlier" unless the dates support it.
+- Never add a plan, target, count or timeframe that is not in the resume (no "first 90 days").
 
 ADDITIONAL BANNED PHRASES:
 "This demonstrates", "This reflects", "This showcases", "This shows",
