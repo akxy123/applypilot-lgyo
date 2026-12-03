@@ -516,6 +516,12 @@ def _format_action_log(payload: dict) -> str | None:
 # Main HITL pause/resume cycle
 # ---------------------------------------------------------------------------
 
+def _stdin_says_done(line: str) -> bool:
+    """A typed 'done', 'd' or bare Enter. An empty string is end of input
+    (there is no terminal to type in), not an answer: keep waiting."""
+    return bool(line) and line.strip().lower() in ("done", "d", "")
+
+
 def _run_hitl(
     worker_id: int,
     port: int,
@@ -622,8 +628,7 @@ def _run_hitl(
     if _stdin_fallback_lock.acquire(blocking=False):
         def _stdin_done_reader() -> None:
             try:
-                line = sys.stdin.readline().strip().lower()
-                if line in ("done", "d", "") and not hitl_event.is_set():
+                if _stdin_says_done(sys.stdin.readline()) and not hitl_event.is_set():
                     if add_event:
                         add_event(f"[W{worker_id}] stdin fallback: 'done' received")
                     hitl_event.set()
