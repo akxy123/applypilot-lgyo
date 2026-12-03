@@ -21,6 +21,27 @@ from applypilot import config
 
 logger = logging.getLogger(__name__)
 
+
+def _generate_extension_pubkey_der() -> bytes:
+    """Generate a fresh RSA-2048 key and return its public key as DER.
+
+    The output is a SubjectPublicKeyInfo structure, the same bytes as
+    `openssl pkey -pubout -outform DER` and the format Chrome expects in
+    manifest.json `key`. Done in-process with `cryptography` instead of
+    shelling out to openssl, which may be missing (Windows) or reject the
+    piped key (OpenSSL 3: `rsa -inform DER` can't read genpkey's PKCS#8 output).
+    Only the public half is kept; the private key is discarded.
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+
+
 def _get_or_create_extension_key() -> str:
     """Return the base64-encoded RSA public key used as manifest.json `key`.
 
@@ -32,24 +53,12 @@ def _get_or_create_extension_key() -> str:
     """
     import base64
     import os as _os
-    import subprocess as _sp
 
     key_path = config.APP_DIR / "extension_key.b64"
     if key_path.exists():
         return key_path.read_text(encoding="utf-8").strip()
 
-    # Generate a new RSA-2048 key pair via openssl. We only persist the
-    # PUBLIC key in DER + base64 (Chrome's manifest.json `key` format).
-    privkey_der = _sp.check_output(
-        ["openssl", "genpkey", "-algorithm", "RSA",
-         "-pkeyopt", "rsa_keygen_bits:2048", "-outform", "DER"],
-        stderr=_sp.DEVNULL,
-    )
-    pubkey_der = _sp.check_output(
-        ["openssl", "rsa", "-pubout", "-inform", "DER", "-outform", "DER"],
-        input=privkey_der, stderr=_sp.DEVNULL,
-    )
-    pubkey_b64 = base64.b64encode(pubkey_der).decode("ascii")
+    pubkey_b64 = base64.b64encode(_generate_extension_pubkey_der()).decode("ascii")
     key_path.parent.mkdir(parents=True, exist_ok=True)
     key_path.write_text(pubkey_b64, encoding="utf-8")
     _os.chmod(key_path, 0o600)

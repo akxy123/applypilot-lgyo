@@ -26,6 +26,7 @@ dependencies = [
     "patchright>=1.50",
     "python-dotenv>=1.2.2",  # CVE-2026-28684
     "pyyaml>=6.0",
+    "cryptography>=42",  # extension key generation (already pulled in by mcp -> pyjwt[crypto])
     "pandas>=2.0",
     "mcp>=1.9",
     "python-jobspy>=1.1",
