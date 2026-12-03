@@ -22,3 +22,11 @@ def test_manual_list_macos_and_what_to_send_a_coach():
                    "full error text", "section of `review_for_ai.md`", "**never** the `.env` file",
                    "type `done` in the terminal"):
         assert needle in text, needle
+
+
+def test_usage_expectations_are_labelled_as_estimates():
+    text = (Path(__file__).parent.parent / "QUICKSTART.md").read_text(encoding="utf-8")
+    section = text[text.index("## How much your plan covers (an estimate)"):text.index("## Going live")]
+    for needle in ("not a promise", "job scored", "application package", "application form",
+                   "**Pro, comfortably per day (estimate):**", "**Max (estimate):**"):
+        assert needle in section, needle

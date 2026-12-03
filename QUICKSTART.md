@@ -48,6 +48,21 @@ Setup shows you where the `applypilot` program is (`.venv/bin/applypilot` on Mac
 
 There is a cap of **15** packages and 15 live applications a day.
 
+## How much your plan covers (an estimate)
+
+**These are estimates from a single day of use on one Pro plan, not a promise.** Anthropic sets the plan limits and can change them, and anything else you do with Claude draws on the same allowance.
+
+| One... | Roughly uses |
+|---|---|
+| job scored | 2,000 input and 300 output tokens |
+| application package (resume, review, cover letter) | 25,000 input and 5,000 output tokens |
+| application form filled | the most by far: about 3 to 4 packages' worth (tokens not measured; judged from reported cost) |
+
+- **Pro, comfortably per day (estimate):** score about 200 new jobs, write 5 to 10 packages and fill 3 to 5 forms.
+- **Max (estimate):** the built-in cap of 15 packages and 15 applications a day, with a few hundred jobs scored.
+
+`applypilot status` shows today's usage. If you hit your limit, ApplyPilot stops and tells you when it resets.
+
 ## Going live, one step at a time
 
 1. Do a dry run on a posting you care about: `applypilot apply --url <posting link> --limit 1 --workers 1`
