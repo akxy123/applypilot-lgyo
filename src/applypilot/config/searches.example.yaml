@@ -54,14 +54,18 @@ queries:
   - query: "security engineer"
     tier: 3
 
-# Locations to search
+# Locations to search.
+# A "Remote" result is not accepted just for saying remote: before scoring it
+# must cover your region (nationwide wording, or your states or time zone). See
+# "location" in settings.yaml.
 locations:
   - location: "San Francisco, CA"
     remote: false
   - location: "Remote"
     remote: true
 
-# Location filtering -- accept/reject patterns for job location text
+# Location filtering -- accept/reject patterns for non-remote job locations.
+# Remote postings are judged by the remote region rule instead.
 location:
   accept_patterns:
     - "San Francisco"
@@ -98,7 +102,8 @@ defaults:
   results_per_site: 100  # Max results per board per query
   hours_old: 72          # Only jobs posted within this many hours
 
-# Negative keywords -- skip jobs with these in the title (case-insensitive)
+# Negative keywords (case-insensitive). Enforced: a title containing one is
+# skipped before any AI call (red flag "excluded_titles") and never applied to.
 exclude_titles:
   - "senior director"
   - "VP "
