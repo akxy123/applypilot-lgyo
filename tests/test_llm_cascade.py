@@ -40,12 +40,12 @@ class TestModelExhaustion(unittest.TestCase):
     """Exhausted models are skipped; exhaustion clears after cooldown."""
 
     def test_exhausted_model_skipped(self):
-        """A model marked exhausted is not tried again within the cooldown window."""
+        """A parked model (exhausted until a future time) is not tried."""
         client = _make_client(2)
         first_name = client._fallback_chain[0].name
         second_name = client._fallback_chain[1].name
 
-        client._exhausted[first_name] = time.time()
+        client._exhausted[first_name] = time.time() + 300  # parked for 5 more minutes
 
         tried = []
 
@@ -60,12 +60,12 @@ class TestModelExhaustion(unittest.TestCase):
         self.assertIn(second_name, tried, "Non-exhausted model should have been tried")
 
     def test_exhausted_model_retried_after_cooldown(self):
-        """A model marked exhausted 6+ minutes ago is eligible again (cooldown = 5 min)."""
+        """A model whose parking time has passed is eligible again."""
         client = _make_client(2)
         first_name = client._fallback_chain[0].name
 
-        # Mark exhausted 6 minutes ago
-        client._exhausted[first_name] = time.time() - 361
+        # Parked until a moment ago
+        client._exhausted[first_name] = time.time() - 1
 
         tried = []
 
@@ -83,7 +83,7 @@ class TestModelExhaustion(unittest.TestCase):
         client = _make_client(2)
         now = time.time()
         for m in client._fallback_chain:
-            client._exhausted[m.name] = now
+            client._exhausted[m.name] = now + 300
 
         call_count = {"n": 0}
 
@@ -126,8 +126,8 @@ class TestBuildFallbackChain(unittest.TestCase):
             "GEMINI_API_KEY": "fake-gemini",
             "OPENAI_API_KEY": "fake-openai",
         }):
-            from applypilot.llm import _build_fallback_chain
-            primary = "gemini-2.5-pro" if quality else "gemini-2.5-flash"
+            from applypilot.llm import GEMINI_FAST_MODELS, GEMINI_QUALITY_MODELS, _build_fallback_chain
+            primary = GEMINI_QUALITY_MODELS[0] if quality else GEMINI_FAST_MODELS[0]
             return [m.name for m in _build_fallback_chain(primary, quality=quality)]
 
     def test_fast_chain_includes_flash_or_mini(self):
@@ -137,12 +137,17 @@ class TestBuildFallbackChain(unittest.TestCase):
             f"Fast chain should include a flash/nano/mini model. Got: {names}",
         )
 
-    def test_quality_chain_includes_pro_or_sonnet(self):
+    def test_quality_chain_starts_with_quality_models(self):
+        # Gemini Pro has no free-tier quota, so "quality" is the stronger flash tier.
+        from applypilot.llm import GEMINI_QUALITY_MODELS
         names = self._build(quality=True)
-        self.assertTrue(
-            any("pro" in n or "sonnet" in n for n in names),
-            f"Quality chain should include a pro/sonnet model. Got: {names}",
-        )
+        self.assertEqual(names[:len(GEMINI_QUALITY_MODELS)], list(GEMINI_QUALITY_MODELS))
+
+    def test_no_retired_gemini_models_in_chains(self):
+        for quality in (False, True):
+            names = self._build(quality=quality)
+            retired = [n for n in names if n.startswith(("gemini-2.0", "gemini-2.5", "gemini-1."))]
+            self.assertEqual(retired, [], f"Retired models in chain: {retired}")
 
     def test_fast_and_quality_chains_differ(self):
         fast = self._build(quality=False)
@@ -163,7 +168,113 @@ class TestBuildFallbackChain(unittest.TestCase):
         with patch.dict("os.environ", env_without_keys, clear=True):
             from applypilot.llm import _build_fallback_chain
             with self.assertRaises(RuntimeError):
-                _build_fallback_chain("gemini-2.5-flash", quality=False)
+                _build_fallback_chain("gemini-3.5-flash-lite", quality=False)
+
+
+def _resp(status: int, json_body=None, headers=None):
+    import httpx
+    req = httpx.Request("POST", "https://fake.api/v1/chat/completions")
+    return httpx.Response(status, json=json_body, headers=headers or {}, request=req)
+
+
+class TestRetryAfterParsing(unittest.TestCase):
+    """_retry_after_seconds reads headers and Gemini's RetryInfo body."""
+
+    def test_retry_after_header_seconds(self):
+        from applypilot.llm import _retry_after_seconds
+        self.assertEqual(_retry_after_seconds(_resp(429, {}, {"Retry-After": "12"})), 12.0)
+
+    def test_openai_reset_header(self):
+        from applypilot.llm import _retry_after_seconds
+        self.assertEqual(_retry_after_seconds(_resp(429, {}, {"x-ratelimit-reset-requests": "6m0s"})), 360.0)
+
+    def test_gemini_retry_info_body(self):
+        from applypilot.llm import _retry_after_seconds
+        body = [{"error": {"code": 429, "details": [
+            {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": []},
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "25710s"},
+        ]}}]
+        self.assertEqual(_retry_after_seconds(_resp(429, body)), 25710.0)
+
+    def test_no_hint(self):
+        from applypilot.llm import _retry_after_seconds
+        self.assertIsNone(_retry_after_seconds(_resp(429, {"error": {"message": "slow down"}})))
+
+    def test_duration_formats(self):
+        from applypilot.llm import _parse_duration
+        self.assertEqual(_parse_duration("1h2m3s"), 3723.0)
+        self.assertEqual(_parse_duration("1.5s"), 1.5)
+        self.assertEqual(_parse_duration("250ms"), 0.25)
+        self.assertIsNone(_parse_duration("soon"))
+
+
+class TestRateLimitHandling(unittest.TestCase):
+    """429s: short waits retry the same model, long waits park it."""
+
+    def _client_with_responses(self, responses, n_models=2):
+        client = _make_client(n_models)
+        calls = []
+
+        def fake_post(url, json=None, headers=None):
+            calls.append(json["model"])
+            return responses.pop(0)
+
+        client._client.post = fake_post
+        return client, calls
+
+    def _ok(self):
+        return _resp(200, {"choices": [{"message": {"content": "ok"}}]})
+
+    def test_daily_quota_parks_model_and_falls_through(self):
+        long_wait = {"error": {"details": [
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "25710s"}]}}
+        client, calls = self._client_with_responses([_resp(429, long_wait), self._ok()])
+        with patch("applypilot.llm.time.sleep") as sleep:
+            self.assertEqual(client.ask("hi"), "ok")
+        sleep.assert_not_called()
+        self.assertEqual(calls, ["fake-model-0", "fake-model-1"])
+        self.assertGreater(client._exhausted["fake-model-0"], time.time() + 25000)
+
+    def test_short_retry_after_is_respected_on_same_model(self):
+        client, calls = self._client_with_responses([_resp(429, {}, {"Retry-After": "7"}), self._ok()])
+        with patch("applypilot.llm.time.sleep") as sleep:
+            self.assertEqual(client.ask("hi"), "ok")
+        self.assertEqual(calls, ["fake-model-0", "fake-model-0"])
+        self.assertGreaterEqual(sleep.call_args[0][0], 7)
+
+    def test_no_hint_uses_longer_backoff(self):
+        client, _calls = self._client_with_responses([_resp(429, {}), self._ok()])
+        with patch("applypilot.llm.time.sleep") as sleep:
+            client.ask("hi")
+        self.assertGreaterEqual(sleep.call_args[0][0], 10)
+
+
+class TestNativeGeminiFallback(unittest.TestCase):
+    """A Gemini 403 on the compat layer switches that model to the native API."""
+
+    def test_403_switches_to_native_and_sticks(self):
+        from applypilot.llm import LLMClient, ModelEntry
+        chain = [ModelEntry("gemini-x", "gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "k")]
+        with patch("applypilot.llm._build_fallback_chain", return_value=chain):
+            client = LLMClient(base_url=chain[0].base_url, model="gemini-x", api_key="k")
+        urls = []
+        native_ok = _resp(200, {"candidates": [{"content": {"parts": [{"text": "native ok"}]}}]})
+
+        def fake_post(url, json=None, headers=None):
+            urls.append(url)
+            if url.endswith("/chat/completions"):
+                return _resp(403, {"error": {"message": "forbidden"}})
+            self.assertEqual(headers.get("x-goog-api-key"), "k")
+            self.assertNotIn("key=", url)
+            self.assertEqual(json["systemInstruction"]["parts"][0]["text"], "sys")
+            return native_ok
+
+        client._client.post = fake_post
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+        self.assertEqual(client.chat(msgs), "native ok")
+        self.assertEqual(client.chat(msgs), "native ok")
+        self.assertEqual(sum(u.endswith("/chat/completions") for u in urls), 1,
+                         "second call should go straight to native")
 
 
 if __name__ == "__main__":

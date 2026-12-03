@@ -29,6 +29,98 @@ log = logging.getLogger(__name__)
 # Model registry — each entry knows its provider, endpoint, and API key
 # ---------------------------------------------------------------------------
 
+# Gemini models verified to answer on a free-tier key (2026-12-02). The 2.0 and
+# 2.5 families now return 404 ("no longer available"), and the Pro models have
+# a free-tier quota of 0, so neither belongs in a default chain.
+GEMINI_FAST_MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview")
+GEMINI_QUALITY_MODELS = ("gemini-3.5-flash", "gemini-3-flash-preview", "gemini-3.1-flash-lite")
+GEMINI_DEFAULT_MODEL = GEMINI_FAST_MODELS[0]
+
+_GEMINI_COMPAT_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
+_GEMINI_NATIVE_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+# A rate-limit wait at or under this is slept through on the same model;
+# anything longer (e.g. a daily quota) parks the model and moves down the chain.
+_MAX_INLINE_WAIT = 60
+
+
+def _parse_duration(value: str) -> float | None:
+    """Parse '25710s', '1.5s', '6m0s', '1h2m3s' or a bare number of seconds."""
+    value = (value or "").strip().lower()
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    total, num = 0.0, ""
+    units = {"h": 3600, "m": 60, "s": 1}
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch.isdigit() or ch == ".":
+            num += ch
+        elif value.startswith("ms", i):
+            total += float(num or 0) / 1000
+            num = ""
+            i += 1
+        elif ch in units and num:
+            total += float(num) * units[ch]
+            num = ""
+        else:
+            return None
+        i += 1
+    return total if not num else None
+
+
+def _retry_after_seconds(resp: httpx.Response) -> float | None:
+    """How long a 429 says to wait: Retry-After / X-RateLimit-Reset-Requests
+    headers, or Gemini's RetryInfo.retryDelay in the JSON body."""
+    header = resp.headers.get("retry-after")
+    if header:
+        secs = _parse_duration(header)
+        if secs is None:
+            try:
+                from email.utils import parsedate_to_datetime
+                secs = parsedate_to_datetime(header).timestamp() - time.time()
+            except (TypeError, ValueError):
+                secs = None
+        if secs is not None:
+            return max(0.0, secs)
+    reset = _parse_duration(resp.headers.get("x-ratelimit-reset-requests", ""))
+    if reset is not None:
+        return reset
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    errors = data if isinstance(data, list) else [data]
+    for item in errors:
+        details = (item or {}).get("error", {}).get("details", []) if isinstance(item, dict) else []
+        for det in details:
+            if isinstance(det, dict) and det.get("@type", "").endswith("RetryInfo"):
+                return _parse_duration(det.get("retryDelay", ""))
+    return None
+
+
+def _fmt_wait(seconds: float) -> str:
+    seconds = round(seconds)
+    if seconds >= 3600:
+        return f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
+    if seconds >= 60:
+        return f"{seconds // 60}m{seconds % 60:02d}s"
+    return f"{seconds}s"
+
+
+def _rate_limit_backoff(attempt: int) -> float:
+    """Backoff for a 429 that gives no wait hint: 10s, 20s, 40s, capped at 60s."""
+    return min(10 * 2 ** attempt, _MAX_INLINE_WAIT)
+
+
+class _GeminiCompatForbidden(Exception):
+    """Sentinel: Gemini's OpenAI-compat layer returned 403 for this model."""
+
+
 @dataclass(frozen=True)
 class ModelEntry:
     """A model with everything needed to call it."""
@@ -53,19 +145,12 @@ def _build_fallback_chain(primary_model: str, quality: bool = False) -> list[Mod
     anthropic_url = "https://api.anthropic.com"
     deepseek_url = "https://api.deepseek.com/v1"
 
-    # Gemini chains — use verified model IDs only
+    # Gemini chains — use verified model IDs only. Each model has its own
+    # free-tier daily quota, so a longer chain means more requests per day.
     if quality:
-        gemini_models = [
-            "gemini-2.5-pro",
-            "gemini-2.5-flash",
-            "gemini-2.0-flash",
-        ]
+        gemini_models = list(GEMINI_QUALITY_MODELS)
     else:
-        gemini_models = [
-            "gemini-2.5-flash",
-            "gemini-2.0-flash",
-            "gemini-2.0-flash-lite",
-        ]
+        gemini_models = list(GEMINI_FAST_MODELS)
 
     # OpenAI fallbacks (cost-efficient)
     if quality:
@@ -148,7 +233,7 @@ def _detect_provider(quality: bool = False) -> tuple[str, str, str]:
     if gemini_key and not local_url:
         return (
             "https://generativelanguage.googleapis.com/v1beta/openai",
-            chosen_model or "gemini-2.5-flash",
+            chosen_model or GEMINI_DEFAULT_MODEL,
             gemini_key,
         )
     if openai_key and not local_url:
@@ -188,8 +273,11 @@ class LLMClient:
         self.quality = quality
         self._fallback_chain = _build_fallback_chain(model, quality=quality)
         self._client = httpx.Client(timeout=_TIMEOUT)
-        # Track which models are temporarily exhausted (daily limit)
+        # model name -> epoch seconds until which it is skipped (quota, 404, ...)
         self._exhausted: dict[str, float] = {}
+        # Gemini models whose OpenAI-compat endpoint returned 403; these go
+        # straight to the native generateContent API from then on.
+        self._native_gemini: set[str] = set()
 
         chain_names = [f"{e.name} ({e.provider})" for e in self._fallback_chain]
         log.info("Fallback chain (%s): %s",
@@ -212,7 +300,7 @@ class LLMClient:
         now = time.time()
         entries_to_try = [
             e for e in self._fallback_chain
-            if e.name not in self._exhausted or (now - self._exhausted[e.name]) > 300
+            if now >= self._exhausted.get(e.name, 0.0)
         ]
         if not entries_to_try:
             self._exhausted.clear()
@@ -229,6 +317,36 @@ class LLMClient:
             f"{[e.name for e in entries_to_try]}. "
             "Wait a few minutes for rate limits to reset."
         )
+
+    def _park(self, entry: ModelEntry, seconds: float, reason: str) -> None:
+        """Skip this model for `seconds` and let chat() move down the chain."""
+        self._exhausted[entry.name] = time.time() + seconds
+        log.warning("%s/%s %s; skipping it for %s, trying next",
+                    entry.provider, entry.name, reason, _fmt_wait(seconds))
+
+    def _is_parked(self, entry: ModelEntry) -> bool:
+        return time.time() < self._exhausted.get(entry.name, 0.0)
+
+    def _handle_rate_limit(self, entry: ModelEntry, resp: httpx.Response,
+                           attempt: int, is_last: bool) -> bool:
+        """Handle a 429. Returns True to retry the same model (after sleeping),
+        False to give up on it (parked for long waits) and move on."""
+        wait = _retry_after_seconds(resp)
+        if wait is not None and wait > _MAX_INLINE_WAIT:
+            # e.g. Gemini free-tier daily quota: "retry in 7h8m"
+            self._park(entry, wait, "rate limit with a long reset")
+            return False
+        if attempt >= _MAX_RETRIES - 1:
+            if is_last:
+                return False
+            self._park(entry, wait if wait is not None else 300, "still rate-limited after retries")
+            return False
+        if wait is None:
+            wait = _rate_limit_backoff(attempt)
+        log.warning("%s/%s 429, retry in %s (%d/%d)", entry.provider, entry.name,
+                    _fmt_wait(wait), attempt + 1, _MAX_RETRIES)
+        time.sleep(wait + 0.5)
+        return True
 
     def _try_entry(self, entry: ModelEntry, messages: list[dict],
                    temperature: float, max_tokens: int,
@@ -257,6 +375,9 @@ class LLMClient:
             "max_tokens": max_tokens,
         }
 
+        if entry.provider == "gemini" and entry.name in self._native_gemini:
+            return self._try_native_gemini(entry, messages, temperature, max_tokens, is_last)
+
         for attempt in range(_MAX_RETRIES):
             try:
                 resp = self._client.post(
@@ -265,18 +386,23 @@ class LLMClient:
                     headers=headers,
                 )
                 if resp.status_code == 402:
-                    # Payment Required — account out of credits; mark exhausted for 1 hour
-                    log.warning("%s/%s payment required (402), marking exhausted for 1h",
-                                entry.provider, entry.name)
-                    self._exhausted[entry.name] = time.time() + 3600 - 300  # 1h from now
+                    # Payment Required — account out of credits
+                    self._park(entry, 3600, "payment required (402)")
                     return None
+
+                if resp.status_code == 403 and entry.provider == "gemini":
+                    # Ported from Pickle-Pixel/ApplyPilot@de13c8c: some Gemini
+                    # models (previews/experimental) aren't exposed on the
+                    # OpenAI-compat layer but work on native generateContent.
+                    log.warning("gemini/%s: compat endpoint returned 403, switching this model "
+                                "to the native generateContent API", entry.name)
+                    self._native_gemini.add(entry.name)
+                    return self._try_native_gemini(entry, messages, temperature, max_tokens, is_last)
 
                 if resp.status_code == 400:
                     body = resp.text.lower()
                     if "api_key_invalid" in body or "api key expired" in body:
-                        log.warning("%s/%s API key invalid/expired, trying next",
-                                    entry.provider, entry.name)
-                        self._exhausted[entry.name] = time.time()
+                        self._park(entry, 300, "API key invalid/expired")
                         return None
                     # Any other 400 (content safety, model not found, malformed prompt)
                     # — don't mark exhausted (it's per-request, not a quota), just skip
@@ -286,32 +412,16 @@ class LLMClient:
                         return None
 
                 if resp.status_code == 404:
-                    log.warning("%s/%s model not found (404), trying next",
-                                entry.provider, entry.name)
-                    self._exhausted[entry.name] = time.time()
+                    # Retired / unknown model: no point retrying it soon.
+                    self._park(entry, 3600, "model not found (404)")
                     return None
 
                 if resp.status_code == 429:
-                    body = resp.text.lower()
-                    if "resource has been exhausted" in body or "quota" in body or "rate_limit" in body:
-                        log.warning("%s/%s hit quota limit, trying next",
-                                    entry.provider, entry.name)
-                        self._exhausted[entry.name] = time.time()
-                        return None
-
-                    if attempt < _MAX_RETRIES - 1:
-                        wait = 2 ** attempt + 1
-                        log.warning("%s/%s 429 (RPM), retry in %ds (%d/%d)",
-                                    entry.provider, entry.name, wait,
-                                    attempt + 1, _MAX_RETRIES)
-                        time.sleep(wait)
+                    if self._handle_rate_limit(entry, resp, attempt, is_last):
                         continue
-                    elif not is_last:
-                        log.warning("%s/%s still 429, trying next model",
-                                    entry.provider, entry.name)
-                        return None
-                    else:
+                    if is_last and not self._is_parked(entry):
                         resp.raise_for_status()
+                    return None
 
                 if resp.status_code == 503 and attempt < _MAX_RETRIES - 1:
                     wait = 2 ** attempt
@@ -363,6 +473,78 @@ class LLMClient:
 
         return None
 
+    def _try_native_gemini(self, entry: ModelEntry, messages: list[dict],
+                           temperature: float, max_tokens: int,
+                           is_last: bool = False) -> str | None:
+        """Call Gemini's native generateContent API (ported from
+        Pickle-Pixel/ApplyPilot@de13c8c), converting OpenAI-style messages to
+        contents/systemInstruction. The key goes in a header, not the URL."""
+        contents: list[dict] = []
+        system_parts: list[dict] = []
+        for msg in messages:
+            role, text = msg["role"], msg.get("content", "")
+            if role == "system":
+                system_parts.append({"text": text})
+            elif role == "user":
+                contents.append({"role": "user", "parts": [{"text": text}]})
+            elif role == "assistant":
+                contents.append({"role": "model", "parts": [{"text": text}]})
+
+        payload: dict = {
+            "contents": contents,
+            "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+        }
+        if system_parts:
+            payload["systemInstruction"] = {"parts": system_parts}
+        headers = {"Content-Type": "application/json", "x-goog-api-key": entry.api_key}
+        url = f"{_GEMINI_NATIVE_BASE}/models/{entry.name}:generateContent"
+
+        for attempt in range(_MAX_RETRIES):
+            try:
+                resp = self._client.post(url, json=payload, headers=headers)
+                if resp.status_code == 429:
+                    if self._handle_rate_limit(entry, resp, attempt, is_last):
+                        continue
+                    if is_last and not self._is_parked(entry):
+                        resp.raise_for_status()
+                    return None
+                if resp.status_code == 503 and attempt < _MAX_RETRIES - 1:
+                    wait = 2 ** attempt
+                    log.warning("gemini/%s (native) 503, retry in %ds", entry.name, wait)
+                    time.sleep(wait)
+                    continue
+                if resp.status_code >= 400:
+                    if not is_last:
+                        log.warning("gemini/%s (native) HTTP %d, trying next: %.120s",
+                                    entry.name, resp.status_code, resp.text)
+                        if resp.status_code in (403, 404):
+                            self._park(entry, 3600, f"unavailable on both endpoints ({resp.status_code})")
+                        return None
+                    raise RuntimeError(
+                        f"Both Gemini endpoints failed for {entry.name}. Compat: 403 Forbidden. "
+                        f"Native: {resp.status_code}: {resp.text[:200]}"
+                    )
+                data = resp.json()
+                parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                if not text:
+                    if not is_last:
+                        log.warning("gemini/%s (native): empty response, trying next", entry.name)
+                        return None
+                    raise RuntimeError(f"Empty response from gemini/{entry.name} (native API)")
+                if entry.name != self.model:
+                    log.info("Used fallback gemini/%s (primary: %s)", entry.name, self.model)
+                return text
+            except httpx.TimeoutException:
+                if attempt < _MAX_RETRIES - 1:
+                    time.sleep(2 ** attempt)
+                    continue
+                if not is_last:
+                    log.warning("gemini/%s (native) timeout after retries, trying next", entry.name)
+                    return None
+                raise
+        return None
+
     def _try_anthropic(self, entry: ModelEntry, messages: list[dict],
                        temperature: float, max_tokens: int,
                        is_last: bool = False) -> str | None:
@@ -408,22 +590,11 @@ class LLMClient:
                     headers=headers,
                 )
                 if resp.status_code == 429:
-                    body = resp.text.lower()
-                    if "rate_limit" in body or "quota" in body:
-                        log.warning("anthropic/%s hit rate limit, trying next", entry.name)
-                        self._exhausted[entry.name] = time.time()
-                        return None
-
-                    if attempt < _MAX_RETRIES - 1:
-                        wait = 2 ** attempt + 1
-                        log.warning("anthropic/%s 429, retry in %ds (%d/%d)",
-                                    entry.name, wait, attempt + 1, _MAX_RETRIES)
-                        time.sleep(wait)
+                    if self._handle_rate_limit(entry, resp, attempt, is_last):
                         continue
-                    elif not is_last:
-                        return None
-                    else:
+                    if is_last and not self._is_parked(entry):
                         resp.raise_for_status()
+                    return None
 
                 if resp.status_code == 529 and attempt < _MAX_RETRIES - 1:
                     # Anthropic overloaded
