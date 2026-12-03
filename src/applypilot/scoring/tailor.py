@@ -337,8 +337,9 @@ def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
             lines.append(f"- {sanitize_text(_as_text(b))}")
         lines.append("")
 
-    # Projects
-    lines.append("PROJECTS")
+    # Projects (no heading when there are none: an empty section is junk)
+    if data.get("projects"):
+        lines.append("PROJECTS")
     for entry in data.get("projects") or []:
         lines.append(sanitize_text(_as_text(entry.get("header", ""))))
         if entry.get("subtitle"):

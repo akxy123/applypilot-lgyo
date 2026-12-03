@@ -51,7 +51,8 @@ def _flatten(value) -> list[str]:
             out.extend(_flatten(v))
         return out
     if isinstance(value, str):
-        return [p for p in _SPLIT.split(value) if p.strip()]
+        # A sentence-ending period ("..., Closing.") is not part of the skill.
+        return [p.strip().rstrip(".").rstrip() for p in _SPLIT.split(value) if p.strip().rstrip(".")]
     return []
 
 

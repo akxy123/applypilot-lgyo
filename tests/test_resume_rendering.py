@@ -52,3 +52,11 @@ def test_nested_lists_elsewhere_are_joined():
 def test_as_text_drops_none_and_null():
     assert _as_text(None) == ""
     assert _as_text(["A", None, "null", "B"]) == "A, B"
+
+
+def test_no_trailing_periods_or_empty_projects(tmp_path, monkeypatch):
+    from applypilot.scoring.skills_allowlist import enforce_allowlist, load_allowlist
+    allowed, _ = load_allowlist({"skills_boundary": {"s": "Negotiation, Closing."}})
+    assert list(allowed.values()) == ["Negotiation", "Closing"]
+    assert enforce_allowlist({"Sales": "Closing."}, allowed)[0] == {"Sales": "Closing"}
+    assert "PROJECTS" not in assemble_resume_text(_data({"Sales": ["Closing"]}), PROFILE)
