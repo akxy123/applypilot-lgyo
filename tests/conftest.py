@@ -72,6 +72,23 @@ def tmp_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_user_dir(tmp_path_factory, monkeypatch):
+    """Every test runs against a throwaway app dir: no test can read or write
+    the real ~/.applypilot (database, profile, settings, generated files).
+    tmp_db re-points these again at its own tmp_path."""
+    from applypilot import config, database
+    home = tmp_path_factory.mktemp("applypilot_home")
+    monkeypatch.setattr(config, "APP_DIR", home)
+    monkeypatch.setattr(config, "DB_PATH", home / "applypilot.db")
+    monkeypatch.setattr(database, "DB_PATH", home / "applypilot.db")
+    for name, rel in (("PROFILE_PATH", "profile.json"), ("RESUME_PATH", "resume.txt"),
+                      ("RESUME_PDF_PATH", "resume.pdf"), ("SEARCH_CONFIG_PATH", "searches.yaml"),
+                      ("ENV_PATH", ".env"), ("TAILORED_DIR", "tailored_resumes"),
+                      ("COVER_LETTER_DIR", "cover_letters"), ("LOG_DIR", "logs")):
+        monkeypatch.setattr(config, name, home / rel)
+
+
+@pytest.fixture(autouse=True)
 def _presubmit_passes(request, monkeypatch):
     """Apply-selection tests that are not about the pre-submit check get a
     passing check, since their seeded jobs have no real package files.

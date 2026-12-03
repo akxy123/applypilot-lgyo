@@ -233,8 +233,84 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     return res
 
 
-def run_presubmit(conn=None, urls: list[str] | None = None, write_report: bool = True) -> list[CheckResult]:
-    """Check every packaged job (or ``urls``), store results, write the report."""
+# Failures that regenerating the package cannot fix: never regenerate or
+# escalate for these (they need a config change or the user's attention).
+_NOT_REGENERABLE = (
+    "skills: no skills allowlist",
+    "manual_review:",
+    "red_flag:",
+    "portfolio: role requires a portfolio URL but profile.json has none",
+)
+
+
+def regenerable(reasons: list[str]) -> bool:
+    """True when every reason is a content problem a new generation could fix."""
+    return bool(reasons) and not any(r.startswith(_NOT_REGENERABLE) for r in reasons)
+
+
+def _reset_package(conn, url: str, reason: str) -> None:
+    from applypilot.database import transition_state
+    conn.execute(
+        "UPDATE jobs SET tailored_resume_path = NULL, cover_letter_path = NULL, "
+        "presubmit_status = 'fail' WHERE url = ?", (url,))
+    transition_state(conn, url, "scored", reason=f"pre-submit failed; regenerating: {reason}"[:200],
+                     force=True)
+
+
+def handle_failures(conn, results: list[CheckResult]) -> None:
+    """Regenerate or escalate failed packages (Fix 13).
+
+    1st content failure: regenerate on the stage model.
+    2nd: regenerate once on opus (an escalation, within the daily opus cap).
+    After that (or past the cap): manual review.
+    Passing packages close any pending package escalation as passed.
+    """
+    from applypilot import escalation
+    from applypilot.scoring.tailor import _stage_model
+
+    for res in results:
+        row = conn.execute("SELECT gen_failures, gen_model FROM jobs WHERE url = ?",
+                           (res.url,)).fetchone()
+        failures, gen_model = (row[0] or 0, row[1]) if row else (0, None)
+        pending = conn.execute(
+            "SELECT id FROM escalations WHERE job_url = ? AND stage = 'package' AND outcome = 'pending' "
+            "ORDER BY id DESC LIMIT 1", (res.url,)).fetchone()
+        if res.passed:
+            if pending:
+                escalation.set_outcome(conn, pending[0], "passed")
+            continue
+        if not regenerable(res.reasons):
+            continue
+        reason = "; ".join(res.reasons)[:400]
+        failures += 1
+        conn.execute("UPDATE jobs SET gen_failures = ? WHERE url = ?", (failures, res.url))
+        if pending:
+            escalation.set_outcome(conn, pending[0], "failed")
+        if gen_model == escalation.ESCALATION_MODEL or failures >= 3:
+            escalation.send_to_manual_review(conn, res.url, "package", reason)
+        elif failures == 1:
+            _reset_package(conn, res.url, reason)
+        else:
+            base = _stage_model("tailor")
+            esc_id = escalation.try_escalate(conn, res.url, "package", reason, base or "default") \
+                if base else None
+            if esc_id is None:
+                escalation.send_to_manual_review(conn, res.url, "package", reason)
+            else:
+                conn.execute("UPDATE jobs SET gen_model = ? WHERE url = ?",
+                             (escalation.ESCALATION_MODEL, res.url))
+                _reset_package(conn, res.url, reason)
+        conn.commit()
+
+
+def run_presubmit(conn=None, urls: list[str] | None = None, write_report: bool = True,
+                  act: bool = False) -> list[CheckResult]:
+    """Check every packaged job (or ``urls``), store results, write the report.
+
+    With ``act=True`` (after cover-letter generation), failed packages are
+    regenerated or escalated per handle_failures(); the `check` command only
+    reports.
+    """
     from applypilot import settings as settings_mod
     from applypilot.database import get_connection
 
@@ -266,6 +342,8 @@ def run_presubmit(conn=None, urls: list[str] | None = None, write_report: bool =
     conn.commit()
     if write_report and results:
         write_report_file(results)
+    if act:
+        handle_failures(conn, results)
     return results
 
 

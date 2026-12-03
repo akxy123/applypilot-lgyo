@@ -300,9 +300,11 @@ def _worker_loop_body(
                     "Do NOT navigate away from the current page unless it is completely blank."
                 )
 
+            # A job escalated after repeated failures runs on opus (Fix 13).
+            job_model = job.get("apply_model") or model
             result, duration_ms, screening_qs = run_job(
                 job, port=port, worker_id=worker_id,
-                model=model, dry_run=dry_run,
+                model=job_model, dry_run=dry_run,
                 skip_tab_reset=_this_had_interrupted_job,
                 extra_context=_reconnect_ctx,
             )
@@ -328,12 +330,18 @@ def _worker_loop_body(
                 elif result == "applied" and dry_run:
                     # A dry run never submits: never record it as applied.
                     mark_dry_run(job["url"], duration_ms=duration_ms)
+                    from applypilot import escalation
+                    from applypilot.database import get_connection
+                    escalation.apply_succeeded(get_connection(), job["url"])
                     add_event(f"[W{worker_id}] Dry run OK (not submitted): {(job.get('title') or '')[:30]}")
                     applied += 1  # counts toward --limit so the worker moves on
                     update_state(worker_id, jobs_applied=applied, jobs_done=applied + failed)
                     break
                 elif result == "applied":
                     mark_result(job["url"], "applied", duration_ms=duration_ms)
+                    from applypilot import escalation
+                    from applypilot.database import get_connection
+                    escalation.apply_succeeded(get_connection(), job["url"])
                     _record_job_history(worker_id, job, result, duration_ms)
                     applied += 1
                     update_state(worker_id, jobs_applied=applied,
@@ -504,8 +512,23 @@ def _worker_loop_body(
 
                     else:
                         perm = _is_permanent_failure(result)
+                        # Decide on escalation BEFORE recording this failure, so the
+                        # previous error is still there to compare (Fix 13).
+                        action = "retry"
+                        if not perm:
+                            from applypilot import escalation
+                            from applypilot.database import get_connection
+                            action = escalation.handle_apply_failure(
+                                get_connection(), job["url"], reason, job_model)
                         mark_result(job["url"], "failed", reason,
                                     permanent=perm, duration_ms=duration_ms)
+                        if action == "manual":
+                            from applypilot import escalation
+                            from applypilot.database import get_connection
+                            escalation.send_to_manual_review(
+                                get_connection(), job["url"], "apply", reason)
+                        elif action == "escalate":
+                            add_event(f"[W{worker_id}] Escalating to opus: {(job.get('title') or '')[:30]}")
                         _log_failed_attempt(job, reason, worker_id, duration_ms, perm)
                         _record_job_history(worker_id, job, result, duration_ms)
                         failed += 1

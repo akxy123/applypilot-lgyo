@@ -49,6 +49,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Max tailored packages per local calendar day, and separately max
         # live submissions per day.
         "daily_cap": 15,
+        # Max automatic sonnet -> opus escalations per local day.
+        "opus_daily_cap": 5,
     },
     "apply": {
         # "generated": upload the tailored resume. "file": upload resume_file

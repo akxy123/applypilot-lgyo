@@ -60,3 +60,8 @@ llm:
   # Max tailored packages per calendar day (your local time zone), and
   # separately max live submissions per day. 15 is recommended.
   daily_cap: 15
+  # Automatic escalation: when the review step or pre-submit check fails
+  # twice for a job (or an apply form step keeps failing), retry that job
+  # once with opus. At most this many escalations per day; past the cap,
+  # failing jobs go straight to manual review.
+  opus_daily_cap: 5

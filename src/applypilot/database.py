@@ -363,6 +363,11 @@ _ALL_COLUMNS: dict[str, str] = {
     "presubmit_status": "TEXT",
     "presubmit_reasons": "TEXT",
     "presubmit_at": "TEXT",
+    # Escalation (escalation.py): failed package checks, and the model to use
+    # for this job's next generation / apply ('opus' once escalated).
+    "gen_failures": "INTEGER DEFAULT 0",
+    "gen_model": "TEXT",
+    "apply_model": "TEXT",
 }
 
 
@@ -453,6 +458,21 @@ def ensure_columns(conn: sqlite3.Connection | None = None) -> list[str]:
         )
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage(ts)")
+
+    # Model escalations (escalation.py), one row per escalation decision.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS escalations (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts         TEXT NOT NULL,
+            job_url    TEXT NOT NULL,
+            stage      TEXT NOT NULL,
+            reason     TEXT,
+            from_model TEXT,
+            to_model   TEXT,
+            outcome    TEXT NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_escalations_ts ON escalations(ts)")
 
     if changed:
         commit_with_retry(conn)
@@ -1611,7 +1631,8 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
             "fit_score >= ? AND full_description IS NOT NULL "
             "AND tailored_resume_path IS NULL AND COALESCE(tailor_attempts, 0) < 5 "
             "AND (eligibility IS NULL OR eligibility = 'eligible') "
-            "AND COALESCE(red_flag_action, '') != 'skip'"
+            "AND COALESCE(red_flag_action, '') != 'skip' "
+            "AND COALESCE(state, '') != 'manual_only'"
         ),
         "pending_cover": (
             "fit_score >= ? AND tailored_resume_path IS NOT NULL "
@@ -1619,7 +1640,8 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
             "AND (cover_letter_path IS NULL OR cover_letter_path = '') "
             "AND COALESCE(cover_attempts, 0) < 5 "   # keep in sync with cover_letter.MAX_ATTEMPTS
             "AND (eligibility IS NULL OR eligibility = 'eligible') "
-            "AND COALESCE(red_flag_action, '') != 'skip'"
+            "AND COALESCE(red_flag_action, '') != 'skip' "
+            "AND COALESCE(state, '') != 'manual_only'"
         ),
         "tailored": "tailored_resume_path IS NOT NULL",
         "pending_apply": apply_ready_sql(),

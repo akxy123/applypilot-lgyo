@@ -329,7 +329,7 @@ def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
 
     # Experience
     lines.append("EXPERIENCE")
-    for entry in data.get("experience", []):
+    for entry in data.get("experience") or []:
         lines.append(sanitize_text(_as_text(entry.get("header", ""))))
         if entry.get("subtitle"):
             lines.append(sanitize_text(_as_text(entry["subtitle"])))
@@ -339,7 +339,7 @@ def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
 
     # Projects
     lines.append("PROJECTS")
-    for entry in data.get("projects", []):
+    for entry in data.get("projects") or []:
         lines.append(sanitize_text(_as_text(entry.get("header", ""))))
         if entry.get("subtitle"):
             lines.append(sanitize_text(_as_text(entry["subtitle"])))
@@ -389,7 +389,8 @@ def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
 # ── LLM Judge ────────────────────────────────────────────────────────────
 
 def judge_tailored_resume(
-    original_text: str, tailored_text: str, job_title: str, profile: dict
+    original_text: str, tailored_text: str, job_title: str, profile: dict,
+    model: str | None = None,
 ) -> dict:
     """LLM judge layer: catches subtle fabrication that programmatic checks miss.
 
@@ -414,7 +415,7 @@ def judge_tailored_resume(
         )},
     ]
 
-    client = get_client(stage="review")  # judge = review step
+    client = get_client(stage="review", model=model)  # judge = review step
     response = client.chat(messages, max_tokens=4096, temperature=0.1)
 
     passed = "VERDICT: PASS" in response.upper()
@@ -433,28 +434,37 @@ def judge_tailored_resume(
 
 # ── Core Tailoring ───────────────────────────────────────────────────────
 
+def _stage_model(stage: str, job: dict | None = None) -> str | None:
+    """Model for this job's generation: an escalated override, else the stage model."""
+    from applypilot.llm import provider
+    if provider() != "claude-code":
+        return None  # API providers have no plan models; never escalated
+    if job and job.get("gen_model"):
+        return str(job["gen_model"])
+    from applypilot.claude_code import model_for
+    return model_for(stage)
+
+
 def tailor_resume(
-    resume_text: str, job: dict, profile: dict, max_retries: int = 2
+    resume_text: str, job: dict, profile: dict, max_retries: int = 1, conn=None,
 ) -> tuple[str, dict]:
-    """Generate a tailored resume via JSON output + fresh context on each retry.
+    """Generate a tailored resume: JSON output, fresh context on every attempt.
 
-    Key design choices:
-    - LLM returns structured JSON, code assembles the text (no header leaks)
-    - Each retry starts a FRESH conversation (no apologetic spiral)
-    - Issues from previous attempts are noted in the system prompt
-    - Em dashes and smart quotes are auto-fixed, not rejected
-    - First attempt skips LLM judge if programmatic validation passes clean
-    - Final attempt accepts validation-passing resumes even if judge disagrees
-
-    Args:
-        resume_text: Base resume text.
-        job: Job dict with title, site, location, full_description.
-        profile: User profile dict.
-        max_retries: Maximum retry attempts.
+    - The model returns structured JSON; code assembles the text.
+    - Every attempt is a fresh conversation; earlier issues are noted.
+    - Each attempt passes the review step: field validation, the skills
+      allowlist, verbatim qualifications, and the LLM judge (skipped only
+      when the first attempt is clean). A judge FAIL is a failure.
+    - Escalation (Fix 13): after ``max_retries + 1`` failed attempts on the
+      stage model (default 2 on sonnet), one attempt on opus if the daily
+      opus cap allows; if that fails too, status is "manual_review".
 
     Returns:
-        (tailored_text, report) where report contains validation details.
+        (tailored_text, report). report["status"] is "approved",
+        "failed_validation" (no allowlist) or "manual_review".
     """
+    from applypilot import escalation
+
     company = display_company(job)
     job_text = (
         f"TITLE: {job['title']}\n"
@@ -463,10 +473,9 @@ def tailor_resume(
         f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
     )
 
-    report: dict = {"attempts": 0, "validator": None, "judge": None, "status": "pending"}
+    report: dict = {"attempts": 0, "validator": None, "judge": None, "status": "pending",
+                    "models": []}
     avoid_notes: list[str] = []
-    tailored = ""
-    client = get_client(quality=True, stage="tailor")
     tailor_prompt_base = _build_tailor_prompt(profile)
     allowed, _source = load_allowlist(profile)
     if not allowed:
@@ -477,31 +486,31 @@ def tailor_resume(
         log.error(msg)
         report["validator"] = {"passed": False, "errors": [msg], "warnings": []}
         report["status"] = "failed_validation"
-        return tailored, report
+        return "", report
 
-    for attempt in range(max_retries + 1):
-        report["attempts"] = attempt + 1
+    state = {"tailored": "", "errors": []}
 
-        # Fresh conversation every attempt
+    def attempt(model: str | None) -> bool:
+        """One generation + review. True when it passes."""
+        report["attempts"] += 1
+        report["models"].append(model or "default")
+        client = get_client(quality=True, stage="tailor", model=model)
         prompt = tailor_prompt_base
         if avoid_notes:
             prompt += "\n\n## AVOID THESE ISSUES (from previous attempt):\n" + "\n".join(
                 f"- {n}" for n in avoid_notes[-5:]
             )
-
         messages = [
             {"role": "system", "content": prompt},
             {"role": "user", "content": f"ORIGINAL RESUME:\n{resume_text}\n\n---\n\nTARGET JOB:\n{job_text}\n\nReturn the JSON:"},
         ]
-
         raw = client.chat(messages, max_tokens=16384, temperature=0.4)
-
-        # Parse JSON from response
         try:
             data = extract_json(raw)
         except ValueError:
+            state["errors"] = ["Output was not valid JSON."]
             avoid_notes.append("Output was not valid JSON. Return ONLY a JSON object, nothing else.")
-            continue
+            return False
 
         # Skills may only come from the allowlist: drop anything else (Fix 5).
         if isinstance(data, dict) and "skills" in data:
@@ -511,63 +520,63 @@ def tailor_resume(
                 log.info("Dropped %d skill(s) not on the allowlist for %s: %s",
                          len(dropped), (job.get("title") or "")[:40], ", ".join(dropped))
 
-        # Layer 1: Validate JSON fields
         validation = validate_json_fields(data, profile)
         report["validator"] = validation
-
         if not validation["passed"]:
+            state["errors"] = list(validation["errors"])
             avoid_notes.extend(validation["errors"])
-            if attempt < max_retries:
-                continue
-            # Last attempt -- assemble whatever we got
-            tailored = assemble_resume_text(data, profile, job)
-            report["status"] = "failed_validation"
-            return tailored, report
+            if isinstance(data, dict):
+                state["tailored"] = assemble_resume_text(data, profile, job)
+            return False
 
-        # Assemble text (header injected by code, em dashes auto-fixed)
         tailored = assemble_resume_text(data, profile, job)
+        state["tailored"] = tailored
 
         # Years and education must not exceed the candidate's real values (Fix 6).
         qual_errors = qualification_errors(tailored, profile, resume_text)
         if qual_errors:
             report["validator"] = {"passed": False, "errors": qual_errors,
                                    "warnings": validation.get("warnings", [])}
+            state["errors"] = qual_errors
             avoid_notes.extend(qual_errors)
-            if attempt < max_retries:
-                continue
-            report["status"] = "failed_validation"
-            return tailored, report
+            return False
 
-        # Layer 2: LLM judge — skip on first clean pass to save an LLM call
-        is_clean = not validation.get("warnings")
-        is_last = attempt >= max_retries
-
-        if attempt == 0 and is_clean:
-            # First attempt with zero warnings — trust programmatic validation
-            log.debug("Skipping judge on clean first attempt for %s", job.get("title", "")[:40])
-            report["judge"] = {"passed": True, "verdict": "SKIP", "issues": "none", "raw": "skipped (clean first pass)"}
-            report["status"] = "approved"
-            return tailored, report
-
+        # LLM judge (review step). Skipped only on a clean first attempt.
+        if report["attempts"] == 1 and not validation.get("warnings"):
+            report["judge"] = {"passed": True, "verdict": "SKIP", "issues": "none",
+                               "raw": "skipped (clean first pass)"}
+            return True
         judge = judge_tailored_resume(resume_text, tailored, job.get("title", ""), profile)
         report["judge"] = judge
-
         if not judge["passed"]:
+            state["errors"] = [f"Judge rejected: {judge['issues']}"]
             avoid_notes.append(f"Judge rejected: {judge['issues']}")
-            if is_last:
-                # Final attempt: accept if validation passed (judge is advisory)
-                log.warning("Judge failed on final attempt for %s, accepting anyway (validation passed)",
-                           job.get("title", "")[:40])
+            return False
+        return True
+
+    base_model = _stage_model("tailor", job)
+    for _ in range(max_retries + 1):
+        if attempt(base_model):
+            report["status"] = "approved"
+            return state["tailored"], report
+
+    # Review failed on every stage-model attempt: escalate once, else manual review.
+    reason = "; ".join(state["errors"])[:400] or "review failed"
+    if base_model is not None:
+        from applypilot.database import get_connection
+        conn = conn or get_connection()
+        esc_id = escalation.try_escalate(conn, job["url"], "tailor", reason, base_model)
+        if esc_id is not None:
+            report["escalated"] = True
+            passed = attempt(escalation.ESCALATION_MODEL)
+            escalation.set_outcome(conn, esc_id, "passed" if passed else "failed")
+            if passed:
                 report["status"] = "approved"
-                return tailored, report
-            continue
-
-        # Both passed
-        report["status"] = "approved"
-        return tailored, report
-
-    report["status"] = "exhausted_retries"
-    return tailored, report
+                return state["tailored"], report
+            reason = "; ".join(state["errors"])[:400] or reason
+    report["status"] = "manual_review"
+    report["manual_reason"] = reason
+    return state["tailored"], report
 
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
@@ -791,6 +800,15 @@ def _mark_tailor_result(
                   os.path.basename(path or ""), url)
         status = "error"
 
+    if status == "manual_review":
+        # Review failed on sonnet and on the opus retry (or the opus cap was
+        # reached): park the job for the user (Fix 13).
+        from applypilot.escalation import send_to_manual_review
+        conn.execute("UPDATE jobs SET tailor_attempts = COALESCE(tailor_attempts, 0) + 1 "
+                     "WHERE url = ?", (url,))
+        send_to_manual_review(conn, url, "tailor", "tailored resume failed review on every model")
+        return
+
     if status == "approved":
         # Atomic: write path AND increment counter in one UPDATE.
         # transition_state fires after — if it raises (rare), path+count are
@@ -925,7 +943,8 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     t0 = time.time()
     completed = 0
     results: list[dict] = []
-    stats: dict[str, int] = {"approved": 0, "failed_validation": 0, "failed_judge": 0, "error": 0}
+    stats: dict[str, int] = {"approved": 0, "failed_validation": 0, "failed_judge": 0,
+                             "manual_review": 0, "error": 0}
 
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -997,17 +1016,18 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
 
     elapsed = time.time() - t0
     log.info(
-        "Tailoring done in %.1fs: %d approved, %d failed_validation, %d failed_judge, %d errors",
+        "Tailoring done in %.1fs: %d approved, %d failed_validation, %d manual_review, %d errors",
         elapsed,
         stats.get("approved", 0),
         stats.get("failed_validation", 0),
-        stats.get("failed_judge", 0),
+        stats.get("manual_review", 0),
         stats.get("error", 0),
     )
 
     return {
         "approved": stats.get("approved", 0),
         "failed": stats.get("failed_validation", 0) + stats.get("failed_judge", 0),
+        "manual_review": stats.get("manual_review", 0),
         "errors": stats.get("error", 0),
         "elapsed": elapsed,
     }

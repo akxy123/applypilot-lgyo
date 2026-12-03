@@ -46,7 +46,8 @@ def test_profile_boundary_fallback_and_none(app_dir):
     assert sa.enforce_allowlist({"Tools": "Excel"}, allowed) == ({}, ["Excel"])
 
 
-def test_tailor_resume_drops_and_logs_unlisted_skills(app_dir, monkeypatch, caplog):
+def test_tailor_resume_drops_and_logs_unlisted_skills(tmp_db, app_dir, monkeypatch, caplog):
+    tmp_db()
     from applypilot.scoring import tailor
 
     _write(app_dir, {"skills": {"Sales": ["Prospecting", "Negotiation"]}})

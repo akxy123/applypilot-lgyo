@@ -45,7 +45,8 @@ def test_profile_years_parsing():
     assert years_claims("Grew pipeline over 3 years.") == []
 
 
-def test_tailor_rejects_inflated_years(tmp_path, monkeypatch):
+def test_tailor_rejects_inflated_years(tmp_db, tmp_path, monkeypatch):
+    tmp_db()
     from applypilot import config
     from applypilot.scoring import tailor
 
@@ -68,12 +69,14 @@ def test_tailor_rejects_inflated_years(tmp_path, monkeypatch):
     job = {"url": "https://example.com/1", "title": "Account Executive", "site": "lever",
            "company": "Globex", "full_description": "5+ years required."}
     _text, report = tailor.tailor_resume(MASTER, job, dict(PROFILE, personal={"full_name": "Jordan Sample"}))
-    assert report["status"] == "failed_validation"
+    assert report["status"] == "manual_review"  # sonnet x2, opus x1, all rejected
     assert any("6+ years" in e for e in report["validator"]["errors"])
-    assert Stub.calls == 3  # retried with the error as feedback
+    assert Stub.calls == 3  # retried with the error as feedback, then escalated
+    assert report["models"] == ["sonnet", "sonnet", "opus"]
 
 
-def test_cover_letter_rejects_added_degree(monkeypatch):
+def test_cover_letter_rejects_added_degree(tmp_db, monkeypatch):
+    tmp_db()
     from applypilot.scoring import cover_letter as cl
 
     body = ("Dear Hiring Manager,\n\n" + "I sold analytics to operations teams for years. " * 20

@@ -133,7 +133,7 @@ def _strip_preamble(text: str) -> str:
 
 
 def generate_cover_letter(
-    resume_text: str, job: dict, profile: dict, max_retries: int = 3
+    resume_text: str, job: dict, profile: dict, max_retries: int = 1
 ) -> tuple[str, dict]:
     """Generate a cover letter with fresh context on each retry + auto-sanitize.
 
@@ -144,11 +144,13 @@ def generate_cover_letter(
         resume_text: The candidate's resume text (base or tailored).
         job: Job dict with title, site, company, location, full_description.
         profile: User profile dict.
-        max_retries: Maximum retry attempts.
+        max_retries: Retries on the stage model (default 1: two sonnet attempts),
+            followed by one opus attempt when escalation is allowed (Fix 13).
 
     Returns:
         (letter, validation) — the best attempt and its validate_cover_letter
-        verdict. Callers must check validation["passed"] before shipping.
+        verdict. Callers must check validation["passed"] before shipping;
+        validation["manual_review"] is True when every model failed.
     """
     from applypilot.scoring.tailor import UNKNOWN_COMPANY_FIELD, display_company
 
@@ -173,19 +175,17 @@ def generate_cover_letter(
         job_text += "\n\n" + case_study_prompt(study)
 
     avoid_notes: list[str] = []
-    letter = ""
-    validation: dict = {"passed": False, "errors": ["no attempts"], "warnings": []}
-    client = get_client(quality=True, stage="cover")
     cl_prompt_base = _build_cover_letter_prompt(profile)
+    result = {"letter": "", "validation": {"passed": False, "errors": ["no attempts"], "warnings": []}}
 
-    for attempt in range(max_retries + 1):
-        # Fresh conversation every attempt
+    def attempt(model: str | None) -> bool:
+        """One generation + review (validation). Fresh conversation each time."""
+        client = get_client(quality=True, stage="cover", model=model)
         prompt = cl_prompt_base
         if avoid_notes:
             prompt += "\n\n## AVOID THESE ISSUES:\n" + "\n".join(
                 f"- {n}" for n in avoid_notes[-5:]
             )
-
         messages = [
             {"role": "system", "content": prompt},
             {"role": "user", "content": (
@@ -194,7 +194,6 @@ def generate_cover_letter(
                 "Write the cover letter:"
             )},
         ]
-
         letter = client.chat(messages, max_tokens=8192, temperature=0.7)
         letter = sanitize_text(letter)  # auto-fix em dashes, smart quotes
         letter = _strip_preamble(letter)  # "Here is the letter:" before "Dear ..."
@@ -206,8 +205,9 @@ def generate_cover_letter(
         if qual_errors:
             validation = dict(validation, passed=False,
                               errors=list(validation["errors"]) + qual_errors)
+        result["letter"], result["validation"] = letter, validation
         if validation["passed"]:
-            return letter, validation
+            return True
 
         avoid_notes.extend(validation["errors"])
         # The model chronically undershoots length; a generic "too short"
@@ -220,12 +220,30 @@ def generate_cover_letter(
                 "paragraph to ~120 words with additional concrete details, tools, "
                 "and numbers from the resume. Do not pad with filler."
             )
-        log.debug(
-            "Cover letter attempt %d/%d failed: %s",
-            attempt + 1, max_retries + 1, validation["errors"],
-        )
+        log.debug("Cover letter attempt failed (%s): %s", model or "default", validation["errors"])
+        return False
 
-    return letter, validation  # last attempt, validation["passed"] is False
+    from applypilot import escalation
+    from applypilot.scoring.tailor import _stage_model
+
+    base_model = _stage_model("cover", job)
+    for _ in range(max_retries + 1):
+        if attempt(base_model):
+            return result["letter"], result["validation"]
+
+    # Review failed on every stage-model attempt: escalate once (Fix 13).
+    if base_model is not None and job.get("url"):
+        from applypilot.database import get_connection
+        conn = get_connection()
+        reason = "; ".join(result["validation"].get("errors") or [])[:400] or "review failed"
+        esc_id = escalation.try_escalate(conn, job["url"], "cover", reason, base_model)
+        if esc_id is not None:
+            passed = attempt(escalation.ESCALATION_MODEL)
+            escalation.set_outcome(conn, esc_id, "passed" if passed else "failed")
+            if passed:
+                return result["letter"], dict(result["validation"], escalated=True)
+        result["validation"] = dict(result["validation"], manual_review=True)
+    return result["letter"], result["validation"]  # passed is False
 
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
@@ -255,6 +273,7 @@ def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str =
             "title": job["title"],
             "site": job["site"],
             "error": f"validation failed: {reason}",
+            "manual_review": bool(validation.get("manual_review")),
         }
 
     cl_path = COVER_LETTER_DIR / f"{prefix}_CL.txt"
@@ -299,6 +318,7 @@ def _mark_cover_result(
     *,
     error: str | None = None,
     now: str | None = None,
+    manual_review: bool = False,
 ) -> None:
     """Persist one cover letter result and emit a state transition.
 
@@ -307,6 +327,14 @@ def _mark_cover_result(
     """
     if now is None:
         now = datetime.now(timezone.utc).isoformat()
+
+    if manual_review and not path:
+        # Failed review on sonnet and on the opus retry (or the opus cap was
+        # reached): park the job for the user (Fix 13).
+        from applypilot.escalation import send_to_manual_review
+        conn.execute("UPDATE jobs SET cover_attempts=COALESCE(cover_attempts,0)+1 WHERE url=?", (url,))
+        send_to_manual_review(conn, url, "cover", error or "cover letter failed review on every model")
+        return
 
     if path:
         other = path_owned_by_other_job(conn, url, path)
@@ -489,6 +517,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
             _mark_cover_result(
                 conn, r["url"], stored_path,
                 error=r.get("error"), now=now,
+                manual_review=bool(r.get("manual_review")),
             )
 
     try:
@@ -507,7 +536,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     # Verify every finished package before apply can pick it up (Fix 8).
     try:
         from applypilot.scoring.presubmit import run_presubmit
-        checked = run_presubmit(conn)
+        checked = run_presubmit(conn, act=True)
         failed = sum(1 for r in checked if not r.passed)
         log.info("Pre-submit check: %d passed, %d failed (see presubmit_report.md)",
                  len(checked) - failed, failed)

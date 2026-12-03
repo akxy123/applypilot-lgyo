@@ -405,6 +405,15 @@ def _print_daily_usage() -> None:
     ).fetchall():
         table.add_row(f"Claude tokens: {stage}", f"{calls} calls, {tin or 0:,} in / {tout or 0:,} out", "")
     console.print(table)
+
+    from applypilot import escalation
+    rows = escalation.summary_today(conn)
+    used = escalation.used_today(conn)
+    line = f"Escalations to opus today: {used}/{escalation.daily_cap()}"
+    if rows:
+        line += " (" + ", ".join(f"{stage} {outcome}: {n}" for stage, outcome, n in rows) + ")"
+    console.print(line)
+
     limit = current_usage_limit()
     if limit:
         resets = limit.get("resets_at")

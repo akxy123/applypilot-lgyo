@@ -200,15 +200,20 @@ def test_retry_gets_word_count_expansion_feedback(monkeypatch):
     assert "Expand the hook" in retry_system
 
 
-def test_exhausted_retries_returns_failed_validation(monkeypatch):
+def test_exhausted_retries_returns_failed_validation(tmp_db, monkeypatch):
     from applypilot.scoring import cover_letter as cl
+    tmp_db()
     short_letter = "Dear Hiring Manager,\n\n" + _para(2) + "\n\nJordan"
     stub = StubClient([short_letter])
-    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: stub)
+    models = []
+    monkeypatch.setattr(cl, "get_client",
+                        lambda quality=False, **kw: models.append(kw.get("model")) or stub)
 
     letter, validation = cl.generate_cover_letter("RESUME", JOB, PROFILE, max_retries=1)
     assert not validation["passed"]
-    assert len(stub.calls) == 2  # initial + 1 retry
+    assert validation["manual_review"] is True
+    assert len(stub.calls) == 3  # initial + 1 retry on sonnet, then one opus escalation
+    assert models == ["sonnet", "sonnet", "opus"]
 
 
 # ── _cover_one_job: rejection path ────────────────────────────────────────

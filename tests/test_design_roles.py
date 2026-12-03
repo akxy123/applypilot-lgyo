@@ -66,7 +66,8 @@ def test_resume_header_gets_portfolio_for_design_roles(app_dir):
     assert "jordansample.example.com" not in sales
 
 
-def test_cover_letter_cites_case_study(app_dir, monkeypatch):
+def test_cover_letter_cites_case_study(tmp_db, app_dir, monkeypatch):
+    tmp_db()
     from applypilot.scoring import cover_letter as cl
     (app_dir / "settings.yaml").write_text("design: {enabled: true}\n", encoding="utf-8")
     seen = []

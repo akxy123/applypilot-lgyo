@@ -654,7 +654,7 @@ def provider() -> str:
     return str((settings.load_settings().get("llm") or {}).get("provider") or "claude-code").lower()
 
 
-def get_client(quality: bool = False, stage: str | None = None):
+def get_client(quality: bool = False, stage: str | None = None, model: str | None = None):
     """Return the client for an LLM step.
 
     With the default provider ("claude-code") this is a ClaudeCodeClient for
@@ -666,10 +666,11 @@ def get_client(quality: bool = False, stage: str | None = None):
         quality: Legacy hint (tailoring/cover letters) for the API providers;
                  picks the "tailor" stage when ``stage`` is not given.
         stage: enrich | score | tailor | cover | review | track.
+        model: Override the stage's configured model (used by escalation).
     """
     if provider() == "claude-code":
         from applypilot.claude_code import ClaudeCodeClient
-        return ClaudeCodeClient(stage or ("tailor" if quality else "score"))
+        return ClaudeCodeClient(stage or ("tailor" if quality else "score"), model=model)
     return _get_api_client(quality)
 
 

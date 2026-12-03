@@ -1500,7 +1500,8 @@ def acquire_job(target_url: str | None = None,
             like = f"%{target_url.split('?')[0].rstrip('/')}%"
             row = conn.execute(f"""
                 SELECT url, title, site, application_url, tailored_resume_path,
-                       fit_score, location, full_description, cover_letter_path, company
+                       fit_score, location, full_description, cover_letter_path, company,
+                       apply_model
                 FROM jobs
                 WHERE (url = ? OR application_url = ? OR application_url LIKE ? OR url LIKE ?)
                   AND {apply_ready_sql()}
@@ -1581,7 +1582,7 @@ def acquire_job(target_url: str | None = None,
                 SELECT j.url, j.title, j.site, j.application_url,
                        j.tailored_resume_path, j.fit_score, j.location,
                        j.full_description, j.cover_letter_path, j.company,
-                       j.strategy
+                       j.strategy, j.apply_model
                 FROM jobs j
                 WHERE {apply_ready_sql("j")}
                   AND (j.apply_status IS NULL OR j.apply_status = 'failed'{dry_run_ok})
