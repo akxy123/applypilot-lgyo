@@ -112,6 +112,44 @@ def _desc_fingerprint(job: dict) -> str | None:
     return hashlib.sha256(desc.encode("utf-8")).hexdigest()
 
 
+# Anti-fraud notices and negated statements say what the employer will NOT do;
+# they must not trip the fee / scam rules.
+_DISCLAIMER = re.compile(
+    r"\b(?:will|would|do|does|can|shall)\s*(?:not|never)\s+(?:ever\s+)?(?:ask|require|request|charge)|"
+    r"\b(?:won't|don't|doesn't|wouldn't)\s+(?:ever\s+)?(?:ask|require|request|charge)|"
+    r"\bnever\s+(?:ever\s+)?(?:ask|require|request|charge)|"
+    r"\bbeware\b|\bphishing\b|(?<!not a )(?<!no )\bscam(?:s|mers?)?\b|\bfraudulent\b|\bimpersonat",
+    re.IGNORECASE,
+)
+# A negation that governs the matched words themselves: "no training fee",
+# "you do not need to buy a kit". Never reaches across punctuation.
+_NEGATED_BEFORE = re.compile(
+    r"(?:\b(?:no|zero|without)\s+(?:(?:any|a|an|upfront|hidden)\s+){0,2}|"
+    r"(?:\b(?:not|never)\b|n't\b)[^.;:!?,\n]{0,50})$",
+    re.IGNORECASE,
+)
+# Rules that ignore disclaimers and negated statements.
+_NEGATABLE_RULES = ("applicant_fees",)
+
+
+def _first_asserted_match(patterns, text: str) -> str | None:
+    """Like _first_match, but only for statements the posting actually asserts."""
+    text = (text or "").replace("’", "'").replace("\\", "")
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        if _DISCLAIMER.search(sentence):
+            continue
+        for pat in patterns or []:
+            try:
+                matches = list(re.finditer(pat, sentence, re.IGNORECASE))
+            except re.error as exc:
+                log.warning("Bad red-flag pattern %r: %s", pat, exc)
+                continue
+            for m in matches:
+                if not _NEGATED_BEFORE.search(sentence[:m.start()]):
+                    return m.group(0)
+    return None
+
+
 _MONEY = re.compile(
     r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?"
     r"(?:\s*(?:-|–|to)\s*\$?\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?)?"
@@ -233,7 +271,8 @@ def evaluate(job: dict, rules: dict, *, profile: dict | None = None,
         r = on(skip, name)
         if r is None:
             continue
-        hit = _first_match(r.get("title_patterns"), title) or _first_match(r.get("patterns"), text)
+        find = _first_asserted_match if name in _NEGATABLE_RULES else _first_match
+        hit = _first_match(r.get("title_patterns"), title) or find(r.get("patterns"), text)
         if hit:
             return SKIP, name, f"matched {hit.strip()!r}"
 
