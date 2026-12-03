@@ -55,3 +55,12 @@ Thumbs.db
 .claude/
 # CLAUDE.md is machine/user-specific — copy CLAUDE.md.example to customize
 CLAUDE.md
+
+# Personal config and generated outputs (lgyo fork)
+.env
+searches.yaml
+red_flags.yaml
+skills_allowlist.json
+review_for_ai.md
+CLAUDE.local.md
+*.log
