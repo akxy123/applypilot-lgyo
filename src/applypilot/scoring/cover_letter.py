@@ -110,6 +110,28 @@ Output ONLY the letter. Start with "Dear Hiring Manager," end with the name."""
 
 # ── Core Generation ──────────────────────────────────────────────────────
 
+# A line that starts with "Dear" (optionally after spaces or markdown marks).
+_SALUTATION_LINE = re.compile(r"^[ \t*_#>]*(dear\b)", re.IGNORECASE | re.MULTILINE)
+_MAX_PREAMBLE_CHARS = 400
+
+
+def _strip_preamble(text: str) -> str:
+    """Drop LLM meta-commentary before the salutation, e.g.
+    "Here is the cover letter:" followed by "Dear Hiring Manager, ...".
+
+    Ported from Pickle-Pixel/ApplyPilot@def1776. Unlike the original's
+    ``text.find("dear")``, this only cuts at a line that *starts* with "Dear"
+    (so "endearing" mid-letter can't truncate it), and only when the text
+    before it is short, so a letter whose salutation is simply missing is
+    left alone for the validator to reject.
+    """
+    m = _SALUTATION_LINE.search(text)
+    if not m or m.start() > _MAX_PREAMBLE_CHARS or not text[:m.start()].strip():
+        return text
+    return text[m.start(1):]
+
+
+
 def generate_cover_letter(
     resume_text: str, job: dict, profile: dict, max_retries: int = 3
 ) -> tuple[str, dict]:
@@ -163,6 +185,7 @@ def generate_cover_letter(
 
         letter = client.chat(messages, max_tokens=8192, temperature=0.7)
         letter = sanitize_text(letter)  # auto-fix em dashes, smart quotes
+        letter = _strip_preamble(letter)  # "Here is the letter:" before "Dear ..."
 
         validation = validate_cover_letter(letter)
         if validation["passed"]:

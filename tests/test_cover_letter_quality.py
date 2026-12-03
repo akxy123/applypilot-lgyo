@@ -243,3 +243,35 @@ def test_cover_one_job_success_writes_letter(monkeypatch, tmp_path):
     assert result["path"] is not None
     assert result["path"].endswith("_CL.txt")
     assert not list(tmp_path.glob("*_CL_rejected.txt"))
+
+
+# ── _strip_preamble (ported from Pickle-Pixel/ApplyPilot@def1776) ─────────
+
+@pytest.mark.parametrize("raw", [
+    "Here is the cover letter:\n\nDear Hiring Manager,\n\nBody.",
+    "Sure! Here's your letter.\n**Dear Hiring Manager,**\nBody.",
+])
+def test_strip_preamble_removes_meta_commentary(raw):
+    from applypilot.scoring.cover_letter import _strip_preamble
+    assert _strip_preamble(raw).startswith("Dear Hiring Manager,")
+
+
+@pytest.mark.parametrize("raw", [
+    "Dear Hiring Manager,\n\nBody.",                                 # already clean
+    "I admire your endearing mission.\nNo salutation here.",          # 'dear' inside a word
+    "x" * 500 + "\nDear team,",                                       # too far in to be a preamble
+])
+def test_strip_preamble_leaves_other_text_alone(raw):
+    from applypilot.scoring.cover_letter import _strip_preamble
+    assert _strip_preamble(raw) == raw
+
+
+def test_generate_cover_letter_strips_preamble_before_validating(monkeypatch):
+    from applypilot.scoring import cover_letter as cl
+    stub = StubClient(["Here is the cover letter:\n\n" + GOOD])
+    monkeypatch.setattr(cl, "get_client", lambda quality=False: stub)
+
+    letter, validation = cl.generate_cover_letter("RESUME", JOB, PROFILE)
+    assert validation["passed"], validation
+    assert letter.startswith("Dear Hiring Manager,")
+    assert len(stub.calls) == 1, "a preamble alone should not cost a regeneration"
