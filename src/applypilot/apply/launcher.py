@@ -35,7 +35,7 @@ from applypilot.database import (
 )
 from applypilot.apply import prompt as prompt_mod
 from applypilot.apply.dry_run import BLOCKED_TOOLS as dry_run_blocked_tools
-from applypilot.claude_code import claude_executable, claude_subprocess_env
+from applypilot.claude_code import claude_executable, claude_subprocess_env, record_usage
 from applypilot.settings import min_score as configured_min_score
 from applypilot.apply.chrome import (  # noqa: F401  (re-exports)
     launch_chrome, cleanup_worker, kill_all_chrome,
@@ -2036,6 +2036,16 @@ def _activate_agent_tab(port: int, timeout: float = 20.0) -> None:
         time.sleep(0.75)
 
 
+def _record_apply_usage(model: str, stats: dict, duration_ms: int) -> None:
+    """Count an apply session's tokens with the other stages (`applypilot status`)."""
+    record_usage("apply", model, {
+        "usage": {"input_tokens": stats.get("input_tokens"), "output_tokens": stats.get("output_tokens"),
+                  "cache_read_input_tokens": stats.get("cache_read"),
+                  "cache_creation_input_tokens": stats.get("cache_create")},
+        "total_cost_usd": stats.get("cost_usd"),
+    }, duration_ms)
+
+
 def run_job(job: dict, port: int, worker_id: int = 0,
             model: str = "sonnet", dry_run: bool = True,
             skip_tab_reset: bool = False,
@@ -2352,6 +2362,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         job_log.write_text(output, encoding="utf-8")
 
         if stats:
+            _record_apply_usage(model, stats, duration_ms)
             cost = stats.get("cost_usd", 0)
             ws = get_state(worker_id)
             prev_cost = ws.total_cost if ws else 0.0
