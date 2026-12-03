@@ -47,3 +47,8 @@ def test_an_application_without_commitment_lines_still_flags_them(seed_job):
     _record_application_log("QA:Are you related to an employee?|No|radio\nQA:City?|Portland|text", "https://example.com/d")
     part = build_applied_pack(conn)[0].split("### Commitments made on your behalf")[1].split("### Form answers")[0]
     assert "related to an employee" in part and "Portland" not in part
+
+
+def test_a_dry_run_reports_location_salary_and_commitments():
+    from applypilot.apply.dry_run import RULES
+    assert "POSTING_LOCATION" in RULES and "COMMITMENT line" in RULES and "SALARY |" in RULES
