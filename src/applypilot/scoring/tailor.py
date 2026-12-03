@@ -217,6 +217,54 @@ def extract_json(raw: str) -> dict:
 
 # ── Resume Assembly (profile-driven header) ──────────────────────────────
 
+def _as_text(value) -> str:
+    """Render a model-supplied value as plain text, never as a Python repr.
+
+    Models return skills as "A, B", as ["A", "B"], or as nested dicts. Lists
+    are comma-joined and dicts become "key: value" pairs, so output never
+    contains brackets, quotes, None or null.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple, set)):
+        parts = [_as_text(v) for v in value]
+        return ", ".join(p for p in parts if p)
+    if isinstance(value, dict):
+        parts = [f"{k}: {_as_text(v)}" for k, v in value.items() if _as_text(v)]
+        return "; ".join(parts)
+    text = str(value).strip()
+    return "" if text.lower() in ("none", "null") else text
+
+
+def _skills_lines(skills) -> list[str]:
+    """One "Category: a, b, c" line per category, whatever shape the model used."""
+    lines: list[str] = []
+    if isinstance(skills, dict):
+        for cat, val in skills.items():
+            text = _as_text(val)
+            if text:
+                lines.append(f"{cat}: {sanitize_text(text)}")
+    elif isinstance(skills, (list, tuple)):
+        flat: list[str] = []
+        for item in skills:
+            if isinstance(item, dict) and ("name" in item or "keywords" in item):
+                kw = _as_text(item.get("keywords"))
+                name = _as_text(item.get("name"))
+                if name and kw:
+                    lines.append(f"{name}: {sanitize_text(kw)}")
+                elif name or kw:
+                    flat.append(name or kw)
+            else:
+                text = _as_text(item)
+                if text:
+                    flat.append(text)
+        if flat:
+            lines.append(sanitize_text(", ".join(flat)))
+    elif skills:
+        lines.append(sanitize_text(_as_text(skills)))
+    return lines
+
+
 def assemble_resume_text(data: dict, profile: dict) -> str:
     """Convert JSON resume data to formatted plain text.
 
@@ -235,7 +283,7 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
 
     # Header -- always code-injected from profile
     lines.append(personal.get("full_name", ""))
-    lines.append(sanitize_text(data.get("title", "Software Engineer")))
+    lines.append(sanitize_text(_as_text(data.get("title", "Software Engineer"))))
 
     # Location from search config or profile -- leave blank if not available
     # The location line is optional; the original used a hardcoded city.
@@ -257,34 +305,32 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
 
     # Summary
     lines.append("SUMMARY")
-    lines.append(sanitize_text(data["summary"]))
+    lines.append(sanitize_text(_as_text(data["summary"])))
     lines.append("")
 
     # Technical Skills
     lines.append("TECHNICAL SKILLS")
-    if isinstance(data["skills"], dict):
-        for cat, val in data["skills"].items():
-            lines.append(f"{cat}: {sanitize_text(str(val))}")
+    lines.extend(_skills_lines(data["skills"]))
     lines.append("")
 
     # Experience
     lines.append("EXPERIENCE")
     for entry in data.get("experience", []):
-        lines.append(sanitize_text(entry.get("header", "")))
+        lines.append(sanitize_text(_as_text(entry.get("header", ""))))
         if entry.get("subtitle"):
-            lines.append(sanitize_text(entry["subtitle"]))
+            lines.append(sanitize_text(_as_text(entry["subtitle"])))
         for b in entry.get("bullets", []):
-            lines.append(f"- {sanitize_text(b)}")
+            lines.append(f"- {sanitize_text(_as_text(b))}")
         lines.append("")
 
     # Projects
     lines.append("PROJECTS")
     for entry in data.get("projects", []):
-        lines.append(sanitize_text(entry.get("header", "")))
+        lines.append(sanitize_text(_as_text(entry.get("header", ""))))
         if entry.get("subtitle"):
-            lines.append(sanitize_text(entry["subtitle"]))
+            lines.append(sanitize_text(_as_text(entry["subtitle"])))
         for b in entry.get("bullets", []):
-            lines.append(f"- {sanitize_text(b)}")
+            lines.append(f"- {sanitize_text(_as_text(b))}")
         lines.append("")
 
     # Education — render structured entries as blank-line-separated 1-3 line
@@ -297,23 +343,23 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
         blocks: list[str] = []
         for item in edu:
             if not isinstance(item, dict):
-                text = sanitize_text(str(item)).strip()
+                text = sanitize_text(_as_text(item)).strip()
                 if text:
                     blocks.append(text)
                 continue
             block: list[str] = []
-            institution = sanitize_text(str(item.get("institution", ""))).strip()
+            institution = sanitize_text(_as_text(item.get("institution", ""))).strip()
             if institution:
                 block.append(institution)
             # Degree + field on one line ("Degree, Field" or just one of them).
             degree_bits = [
-                sanitize_text(str(item.get(k, ""))).strip()
+                sanitize_text(_as_text(item.get(k, ""))).strip()
                 for k in ("degree", "area", "field", "studyType")
             ]
             degree_line = ", ".join(b for b in degree_bits if b)
             if degree_line:
                 block.append(degree_line)
-            dates = sanitize_text(str(item.get("dates", ""))).strip()
+            dates = sanitize_text(_as_text(item.get("dates", ""))).strip()
             if dates:
                 block.append(dates)
             if block:
@@ -321,7 +367,7 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
         # Blank line between entries so the parser treats each as its own block.
         lines.append("\n\n".join(blocks))
     else:
-        lines.append(sanitize_text(str(edu)))
+        lines.append(sanitize_text(_as_text(edu)))
 
     return "\n".join(lines)
 

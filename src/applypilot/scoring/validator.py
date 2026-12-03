@@ -180,7 +180,10 @@ def validate_json_fields(data: dict, profile: dict) -> dict:
     # Skills: check for fabrication (exclude items that are in user's actual profile)
     allowed_skills = _build_skills_set(profile)
     if isinstance(data["skills"], dict):
-        skills_text = " ".join(str(v) for v in data["skills"].values()).lower()
+        skills_text = " ".join(
+            " ".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)
+            for v in data["skills"].values()
+        ).lower()
         for fake in FABRICATION_WATCHLIST:
             if len(fake) <= 2:
                 continue
