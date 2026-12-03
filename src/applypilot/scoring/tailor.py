@@ -22,6 +22,12 @@ from applypilot.database import get_connection, get_jobs_by_stage, transition_st
 from applypilot.llm import get_client
 from applypilot.scoring.header_title import header_title
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
+from applypilot.scoring.skills_allowlist import (
+    ALLOWLIST_FILE_NAME,
+    allowed_skills_text,
+    enforce_allowlist,
+    load_allowlist,
+)
 from applypilot.scoring.validator import (
     is_job_board,
     sanitize_text,
@@ -41,16 +47,15 @@ def _build_tailor_prompt(profile: dict) -> str:
     All skills boundaries, preserved entities, and formatting rules are
     derived from the profile -- nothing is hardcoded.
     """
-    boundary = profile.get("skills_boundary", {})
     resume_facts = profile.get("resume_facts", {})
 
-    # Format skills boundary for the prompt
-    skills_lines = []
-    for category, items in boundary.items():
-        if isinstance(items, list) and items:
-            label = category.replace("_", " ").title()
-            skills_lines.append(f"{label}: {', '.join(items)}")
-    skills_block = "\n".join(skills_lines)
+    # Skills come only from the allowlist (Fix 5); enforced again after generation.
+    allowed, _source = load_allowlist(profile)
+    skills_block = (
+        "Choose ONLY from this list. Select the most relevant and reorder them; "
+        "never add a skill, tool or language that is not listed, even if the posting asks for it.\n"
+        + allowed_skills_text(allowed)
+    )
 
     # Preserved entities
     companies = resume_facts.get("preserved_companies", [])
@@ -78,7 +83,7 @@ Take the base resume and job description. Return a tailored resume as a JSON obj
 ## SKILLS BOUNDARY (real skills only):
 {skills_block}
 
-You MAY add 2-3 closely related tools (Kubernetes if Docker, Terraform if AWS, Redis if PostgreSQL). No unrelated languages/frameworks.
+Do NOT add any skill that is not in the list above, even a closely related one; anything else is removed automatically.
 
 ## TAILORING RULES:
 
@@ -117,15 +122,11 @@ EDUCATION: Copy every school from the ORIGINAL RESUME's education section — on
 
 def _build_judge_prompt(profile: dict) -> str:
     """Build the LLM judge prompt from the user's profile."""
-    boundary = profile.get("skills_boundary", {})
     resume_facts = profile.get("resume_facts", {})
 
-    # Flatten allowed skills for the judge
-    all_skills: list[str] = []
-    for items in boundary.values():
-        if isinstance(items, list):
-            all_skills.extend(items)
-    skills_str = ", ".join(all_skills) if all_skills else "N/A"
+    # The judge sees the same allowlist the tailor was given.
+    allowed, _source = load_allowlist(profile)
+    skills_str = allowed_skills_text(allowed)
 
     real_metrics = resume_facts.get("real_metrics", [])
     metrics_str = ", ".join(real_metrics) if real_metrics else "N/A"
@@ -462,6 +463,16 @@ def tailor_resume(
     tailored = ""
     client = get_client(quality=True)
     tailor_prompt_base = _build_tailor_prompt(profile)
+    allowed, _source = load_allowlist(profile)
+    if not allowed:
+        # Without an allowlist no skill may be listed, and a resume without a
+        # skills section fails validation: stop before spending a model call.
+        msg = (f"No skills allowlist: create {ALLOWLIST_FILE_NAME} (or profile "
+               "skills_boundary) before tailoring.")
+        log.error(msg)
+        report["validator"] = {"passed": False, "errors": [msg], "warnings": []}
+        report["status"] = "failed_validation"
+        return tailored, report
 
     for attempt in range(max_retries + 1):
         report["attempts"] = attempt + 1
@@ -486,6 +497,14 @@ def tailor_resume(
         except ValueError:
             avoid_notes.append("Output was not valid JSON. Return ONLY a JSON object, nothing else.")
             continue
+
+        # Skills may only come from the allowlist: drop anything else (Fix 5).
+        if isinstance(data, dict) and "skills" in data:
+            data["skills"], dropped = enforce_allowlist(data["skills"], allowed)
+            report["skills_dropped"] = dropped  # this attempt's drops
+            if dropped:
+                log.info("Dropped %d skill(s) not on the allowlist for %s: %s",
+                         len(dropped), (job.get("title") or "")[:40], ", ".join(dropped))
 
         # Layer 1: Validate JSON fields
         validation = validate_json_fields(data, profile)

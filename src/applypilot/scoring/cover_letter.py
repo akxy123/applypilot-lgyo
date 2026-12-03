@@ -16,6 +16,7 @@ from applypilot.config import COVER_LETTER_DIR, RESUME_PATH, load_profile
 from applypilot.database import get_connection, transition_state, write_with_retry
 from applypilot.llm import get_client
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
+from applypilot.scoring.skills_allowlist import load_allowlist
 from applypilot.scoring.validator import (
     sanitize_text,
     validate_cover_letter,
@@ -34,18 +35,14 @@ def _build_cover_letter_prompt(profile: dict) -> str:
     All personal data, skills, and sign-off name come from the profile.
     """
     personal = profile.get("personal", {})
-    boundary = profile.get("skills_boundary", {})
     resume_facts = profile.get("resume_facts", {})
 
     # Preferred name for the sign-off (falls back to full name)
     sign_off_name = personal.get("preferred_name") or personal.get("full_name", "")
 
-    # Flatten all allowed skills
-    all_skills: list[str] = []
-    for items in boundary.values():
-        if isinstance(items, list):
-            all_skills.extend(items)
-    skills_str = ", ".join(all_skills) if all_skills else "the tools listed in the resume"
+    # Allowed tools = the skills allowlist (same source as the resume).
+    allowed, _source = load_allowlist(profile)
+    skills_str = ", ".join(allowed.values()) if allowed else "the tools listed in the resume"
 
     # Real metrics from resume_facts
     real_metrics = resume_facts.get("real_metrics", [])
