@@ -5,8 +5,8 @@ postings. All personal data (name, skills, achievements) comes from the user's
 profile at runtime. No hardcoded personal information.
 """
 
-import hashlib
 import logging
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from applypilot.config import COVER_LETTER_DIR, RESUME_PATH, load_profile
 from applypilot.database import get_connection, transition_state, write_with_retry
 from applypilot.llm import get_client
+from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
 from applypilot.scoring.validator import (
     sanitize_text,
     validate_cover_letter,
@@ -217,17 +218,10 @@ def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str =
     from applypilot.scoring.tailor import _name_parts, _extract_keywords
     letter, validation = generate_cover_letter(resume_text, job, profile)
 
-    # Filename: FirstName_LastName_JobTitle_hash_CL.{ext} (Jobscan §3).
+    # Filename: FirstName_LastName_JobTitle_<posting id>_CL.{ext} (Jobscan §3).
+    # Keyed by posting ID, never by title (see package_id).
     first, last = _name_parts(profile)
-    safe_title = re.sub(r"[^\w\s-]", "", job.get("title") or "untitled")[:50].strip().replace(" ", "_")
-    url_hash = hashlib.md5(job["url"].encode()).hexdigest()[:8]
-    if first and last:
-        prefix = f"{first}_{last}_{safe_title}_{url_hash}"
-    elif first:
-        prefix = f"{first}_{safe_title}_{url_hash}"
-    else:
-        safe_site = re.sub(r"[^\w\s-]", "", job["site"])[:20].strip().replace(" ", "_")
-        prefix = f"{safe_site}_{safe_title}_{url_hash}"
+    prefix = package_prefix(job, first, last)
 
     if not validation["passed"]:
         # Don't ship a letter that failed validation. Keep the rejected draft
@@ -296,6 +290,14 @@ def _mark_cover_result(
     """
     if now is None:
         now = datetime.now(timezone.utc).isoformat()
+
+    if path:
+        other = path_owned_by_other_job(conn, url, path)
+        if other:
+            # Never let two postings share one letter (Fix 1).
+            log.error("Cover letter %s already belongs to another job; not storing it for %s",
+                      os.path.basename(path), url)
+            error, path = "cover letter file shared with another posting", None
 
     if path:
         conn.execute(

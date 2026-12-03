@@ -9,7 +9,6 @@ is always code-injected, never LLM-generated. Each retry starts a fresh conversa
 to avoid apologetic spirals.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -21,6 +20,7 @@ from datetime import datetime, timezone
 from applypilot.config import RESUME_PATH, TAILORED_DIR, load_profile
 from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
 from applypilot.llm import get_client
+from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
 from applypilot.scoring.validator import (
     sanitize_text,
     validate_json_fields,
@@ -610,18 +610,11 @@ def _tailor_one_job(job: dict, resume_text: str, profile: dict, doc_format: str 
     """Tailor resume for a single job. Safe to call from multiple threads."""
     tailored, report = tailor_resume(resume_text, job, profile)
 
-    # Filename: FirstName_LastName_JobTitle_hash.docx per Jobscan §3.
-    # Hash retains uniqueness since the same title may recur across employers.
+    # Filename: FirstName_LastName_JobTitle_<posting id> per Jobscan §3.
+    # The posting ID (from the URL) is the identity; the title is cosmetic,
+    # since the same title recurs across employers.
     first, last = _name_parts(profile)
-    safe_title = re.sub(r"[^\w\s-]", "", job.get("title") or "untitled")[:50].strip().replace(" ", "_")
-    url_hash = hashlib.md5(job["url"].encode()).hexdigest()[:8]
-    if first and last:
-        prefix = f"{first}_{last}_{safe_title}_{url_hash}"
-    elif first:
-        prefix = f"{first}_{safe_title}_{url_hash}"
-    else:
-        safe_site = re.sub(r"[^\w\s-]", "", job["site"])[:20].strip().replace(" ", "_")
-        prefix = f"{safe_site}_{safe_title}_{url_hash}"
+    prefix = package_prefix(job, first, last)
 
     txt_path = TAILORED_DIR / f"{prefix}.txt"
     txt_path.write_text(tailored, encoding="utf-8")
@@ -695,6 +688,12 @@ def _mark_tailor_result(
     """
     if now is None:
         now = datetime.now(timezone.utc).isoformat()
+
+    if status == "approved" and path_owned_by_other_job(conn, url, path):
+        # Never let two postings share one package (Fix 1).
+        log.error("Tailored file %s already belongs to another job; not storing it for %s",
+                  os.path.basename(path or ""), url)
+        status = "error"
 
     if status == "approved":
         # Atomic: write path AND increment counter in one UPDATE.
