@@ -14,3 +14,11 @@ def test_quickstart_covers_the_safety_rules():
     text = (ROOT / "QUICKSTART.md").read_text(encoding="utf-8")
     for needed in ("Pro or Max", "/setup", "review_for_ai.md", "dry run", "--live", "**15**", "--no-hitl", "issues"):
         assert needed in text, needed
+
+
+def test_manual_list_macos_and_what_to_send_a_coach():
+    text = (Path(__file__).parent.parent / "QUICKSTART.md").read_text(encoding="utf-8")
+    for needle in ("goes on that manual list", "macOS has not been tested end to end", "your coach",
+                   "full error text", "section of `review_for_ai.md`", "**never** the `.env` file",
+                   "type `done` in the terminal"):
+        assert needle in text, needle

@@ -57,6 +57,10 @@ There is a cap of **15** packages and 15 live applications a day.
 
 Some postings are left for you to apply to by hand, including all Workday sites (each needs its own account), forms that ask custom questions, and "email us your resume". `applypilot manual` lists them with the reason, the posting link and where the resume and cover letter are.
 
+**Workday and any other site that wants an account or login goes on that manual list.** ApplyPilot's dry run never creates an account, and Workday is never auto-applied: sign in yourself and upload the documents listed there.
+
+**If a live application pauses** (usually a "Verify you are human" box), nothing has been sent yet. Do the check yourself in the Chrome window, then type `done` in the terminal where `applypilot apply` is running. A **Done** button may not appear in the browser. Wait for the confirmation.
+
 ## Never
 
 - Never use `--no-hitl`. It stops the program from pausing for your help.
@@ -66,4 +70,12 @@ Some postings are left for you to apply to by hand, including all Workday sites 
 
 ## Something broke?
 
-Open an issue at [github.com/akxy123/applypilot-lgyo/issues](https://github.com/akxy123/applypilot-lgyo/issues). Say what you typed, what you expected and the error text. **Issues are public: include no names, emails, phone numbers, resume text, or the jobs you applied to.**
+**macOS has not been tested end to end yet.** If you use a Mac, please report any problem, however small.
+
+**Sending it to your coach (privately):**
+
+- the command you typed and the full error text
+- the section of `review_for_ai.md` for the job involved, if it is about one job (it contains your resume details, so send it privately, never in a GitHub issue)
+- **never** the `.env` file, a password, or a sign-in code
+
+**Reporting it publicly:** Open an issue at [github.com/akxy123/applypilot-lgyo/issues](https://github.com/akxy123/applypilot-lgyo/issues). Say what you typed, what you expected and the error text. **Issues are public: include no names, emails, phone numbers, resume text, or the jobs you applied to.**
