@@ -150,3 +150,25 @@ def test_doctor_reports_plan_and_warns_on_api_key(tmp_db, monkeypatch):
     assert "Claude plan login" in out and "(pro)" in out
     assert "ANTHROPIC_API_KEY set" in out
     assert "sk-test" not in out
+
+
+def test_init_wizard_asks_for_no_api_keys(tmp_db, monkeypatch, tmp_path):
+    from applypilot.wizard import init as wizard
+    tmp_db()
+    asked = []
+    monkeypatch.setattr(wizard.Prompt, "ask", lambda *a, **k: asked.append(a) or "x")
+    monkeypatch.setattr(wizard.Confirm, "ask", lambda *a, **k: asked.append(a) or True)
+    monkeypatch.setattr(wizard.shutil, "which", lambda name: "/usr/bin/claude")
+    monkeypatch.setattr(cc, "auth_status", lambda: {"loggedIn": True, "authMethod": "claude.ai",
+                                                     "subscriptionType": "pro"})
+    wizard._setup_ai_features()
+    wizard._setup_auto_apply()
+    assert not any("key" in str(a).lower() for a in asked), asked
+    assert not (tmp_path / ".env").exists()
+
+
+def test_readme_documents_no_api_keys():
+    from pathlib import Path
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8").lower()
+    for word in ("gemini", "openai", "deepseek", "capsolver", "api key (free)"):
+        assert word not in readme, word

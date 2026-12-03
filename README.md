@@ -31,7 +31,7 @@ Three commands. That's it.
 pip install applypilot
 pip install --no-deps python-jobspy    # separate install (broken numpy pin in metadata)
 pip install pydantic tls-client requests markdownify regex  # jobspy runtime deps
-applypilot init          # one-time setup: resume, profile, preferences, API keys
+applypilot init          # one-time setup: resume, profile, preferences (no API keys)
 applypilot run           # discover > enrich > score > tailor > cover letters
 applypilot apply         # browser-driven form filling (dry run: nothing is submitted)
 applypilot apply --live  # the same, but actually submits applications
@@ -43,12 +43,12 @@ applypilot track         # scan Gmail for responses and surface action items
 ## Two Paths
 
 ### Full Pipeline (recommended)
-**Requires:** Python 3.11+, Node.js (for npx), Gemini API key (free), Claude Code CLI, Chrome
+**Requires:** Python 3.11+, Node.js (for npx), Claude Code CLI signed in to a Claude subscription, Chrome
 
 Runs all stages end-to-end: job discovery through autonomous application submission and response tracking.
 
 ### Discovery + Tailoring Only
-**Requires:** Python 3.11+, Gemini API key (free)
+**Requires:** Python 3.11+, Claude Code CLI signed in to a Claude subscription
 
 Runs stages 1–5: discovers jobs, scores them, tailors your resume, generates cover letters. You submit applications manually with the AI-prepared materials.
 
@@ -80,7 +80,7 @@ Each stage is independent. Run them all or pick what you need.
 | Auto-apply | Full form navigation + submission | LinkedIn Easy Apply only | Click, type, repeat |
 | Human-in-the-loop | HITL pauses for login walls, CAPTCHAs, screening Q&A | None | Always |
 | Response tracking | Gmail scanning + classification | None | Manual inbox triage |
-| LLM fallback | Gemini → OpenAI → Claude cascade | Single provider | N/A |
+| AI provider | Claude Code on your own Claude plan (no API keys) | Single provider | N/A |
 | License | AGPL-3.0 | MIT | N/A |
 
 ---
@@ -91,19 +91,16 @@ Each stage is independent. Run them all or pick what you need.
 |-----------|-------------|---------|
 | Python 3.11+ | Everything | Core runtime |
 | Node.js 18+ | Auto-apply | Needed for `npx` to run Playwright MCP server |
-| Gemini API key | Scoring, tailoring, cover letters, tracking | Free tier (15 RPM / 1M tokens/day) is enough |
+| Claude Code CLI + a Claude plan | Every AI step and auto-apply | Install from [claude.ai/code](https://claude.ai/code), run `claude` once and sign in |
 | Chrome/Chromium | Auto-apply | Auto-detected on most systems |
-| Claude Code CLI | Auto-apply | Install from [claude.ai/code](https://claude.ai/code) |
 
-**Gemini API key is free.** Get one at [aistudio.google.com](https://aistudio.google.com). OpenAI is also supported as a fallback — see [LLM Configuration](#llm-configuration).
+**No API keys.** Every AI step runs through Claude Code on your own Claude subscription. `applypilot doctor` confirms you are signed in on a plan.
 
 ### Optional
 
 | Component | What It Does |
 |-----------|-------------|
 | Gmail OAuth (via Google Cloud) | Enables response tracking with `applypilot track` |
-| OpenAI API key | Fallback if Gemini rate limits are hit |
-| CapSolver API key | Solves CAPTCHAs during auto-apply (hCaptcha, reCAPTCHA, Turnstile) |
 
 > **Note:** python-jobspy is installed separately with `--no-deps` because it pins an exact numpy version in its metadata that conflicts with pip's resolver. It works fine at runtime.
 
@@ -119,8 +116,11 @@ Your personal data: contact info, work authorization, compensation, skills, expe
 ### `searches.yaml`
 Job search queries, target titles, locations, boards, filters. Run multiple searches with different parameters.
 
-### `.env`
-API keys and runtime config: `GEMINI_API_KEY`, `OPENAI_API_KEY` (optional), `CAPSOLVER_API_KEY` (optional).
+### `settings.yaml`
+Optional behavior settings (copy `config/settings.example.yaml`): models per stage, the daily cap, the resume header title, design-role support, and which resume file apply uploads.
+
+### `skills_allowlist.json` and `red_flags.yaml`
+The only skills a tailored resume may list (copy `config/skills_allowlist.example.json`), and the rules that skip or hold postings before any AI call (copy `config/red_flags.example.yaml`).
 
 ### Package configs (shipped with ApplyPilot)
 - `config/employers.yaml` — Workday employer registry (48 preconfigured)
@@ -129,18 +129,18 @@ API keys and runtime config: `GEMINI_API_KEY`, `OPENAI_API_KEY` (optional), `CAP
 
 ---
 
-## LLM Configuration
+## AI Configuration
 
-ApplyPilot uses a two-tier model strategy with automatic multi-provider fallback:
+Every AI step (enrichment fallback, scoring, tailoring, cover letters, the review step, email tracking and apply) runs through the Claude Code CLI on **your own Claude subscription**. No API keys are used, and any `ANTHROPIC_API_KEY` in your shell is removed from every Claude call so nothing is billed to an API account.
 
-| Tier | Used For | Default Chain |
-|------|----------|---------------|
-| **Fast** | Scoring, HN extraction | Gemini 2.5 Flash → Gemini 2.0 Flash → GPT-4.1 Nano → GPT-4.1 Mini → Claude Haiku |
-| **Quality** | Tailoring, cover letters | Gemini 2.5 Pro → Gemini 2.5 Flash → GPT-4.1 Mini → Claude Sonnet → Claude Haiku |
+| Setting (`settings.yaml`, `llm:`) | Default | What it does |
+|---|---|---|
+| `models` | `sonnet` for every stage | Model per stage: `haiku`, `sonnet` or `opus` |
+| `score_batch_size` | `8` | Jobs scored per Claude call |
+| `daily_cap` | `15` | Max tailored packages per day, and max live submissions per day (local time) |
+| `on_usage_limit` | `stop` | When your plan's usage limit is hit: `stop` (prints when it resets) or `wait` |
 
-On rate limit (429): the exhausted model is skipped for 5 minutes and the next in chain is tried automatically. No intervention needed.
-
-Set `GEMINI_API_KEY` and optionally `OPENAI_API_KEY` in `~/.applypilot/.env`. Both have free tiers that cover normal usage.
+Deterministic filters (titles, location, pay floor, red flags, duplicates) run before any Claude call. `applypilot status` shows today's remaining packages and submissions and the tokens used per stage.
 
 ---
 
@@ -299,7 +299,7 @@ cp CLAUDE.md.example CLAUDE.md
 
 With a well-maintained `CLAUDE.md`, you can hand off the entire pipeline to Claude Code with a single prompt and it will operate it correctly.
 
-> **A Max plan is required for the auto-apply stage.** Discovery, scoring, tailoring, and tracking run on Gemini/OpenAI and don't use Claude credits. Only `applypilot apply` spawns a Claude Code subprocess.
+> **Everything runs on your Claude plan.** Scoring, tailoring, cover letters, tracking and auto-apply all use Claude Code on your subscription. Keep the daily cap (15) to stay within your plan's usage limits.
 
 ---
 
@@ -385,7 +385,7 @@ ApplyPilot handles sensitive data: your resume, contact info, work history, and 
 - **`~/.applypilot/applypilot.db`** — SQLite database with every job discovered, scored, and applied to, plus your application status, Q&A knowledge base, and stored credentials
 - **`~/.applypilot/profile.json`** — your full profile: name, contact info, work history, skills, salary expectations, EEO fields
 - **`~/.applypilot/tailored_resumes/`** and **`~/.applypilot/cover_letters/`** — AI-generated documents per job
-- **`~/.applypilot/.env`** — your API keys. Never committed to git.
+- **`~/.applypilot/.env`** — optional local environment settings. Never committed to git.
 - **`~/.gmail-mcp/`** — Gmail OAuth credentials. Never committed to git.
 
 None of this is uploaded to any ApplyPilot server. There is no ApplyPilot cloud. The project is fully local.
@@ -394,11 +394,11 @@ None of this is uploaded to any ApplyPilot server. There is no ApplyPilot cloud.
 
 | What's sent | Where | Why |
 |-------------|-------|-----|
-| Your resume + job description | Gemini (Google) or OpenAI | Scoring and tailoring |
-| Your resume + company info | Gemini or OpenAI | Cover letter generation |
-| Form field contents + job URL | Claude (Anthropic) | Auto-apply stage |
+| Your resume + job description | Claude (Anthropic), via Claude Code on your plan | Scoring and tailoring |
+| Your resume + company info | Claude (Anthropic), via Claude Code on your plan | Cover letter generation |
+| Form field contents + job URL | Claude (Anthropic), via Claude Code on your plan | Auto-apply stage |
 
-**Your resume content is sent to Google and/or OpenAI** every time a job is scored or tailored. Review the privacy policies of [Google AI Studio](https://aistudio.google.com) and [OpenAI](https://openai.com/policies/privacy-policy).
+**Your resume content is sent to Anthropic** every time a job is scored, tailored or applied to, under your Claude account's terms and privacy settings.
 
 ### Passwords and credentials — be careful
 

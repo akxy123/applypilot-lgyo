@@ -4,7 +4,6 @@ Interactive flow that creates ~/.applypilot/ with:
   - resume.txt (and optionally resume.pdf)
   - profile.json
   - searches.yaml
-  - .env (LLM API key)
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ from rich.prompt import Confirm, Prompt
 
 from applypilot.config import (
     APP_DIR,
-    ENV_PATH,
     FILES_DIR,
     PROFILE_PATH,
     RESUME_PATH,
@@ -222,45 +220,31 @@ def _setup_searches() -> None:
 # ---------------------------------------------------------------------------
 
 def _setup_ai_features() -> None:
-    """Ask about AI scoring/tailoring — optional LLM configuration."""
+    """AI scoring/tailoring runs on the user's Claude subscription via Claude Code."""
     console.print(Panel(
-        "[bold]Step 4: AI Features (optional)[/bold]\n"
-        "An LLM powers job scoring, resume tailoring, and cover letters.\n"
-        "Without this, you can still discover and enrich jobs."
+        "[bold]Step 4: AI Features[/bold]\n"
+        "Scoring, resume tailoring and cover letters run through Claude Code on\n"
+        "your own Claude subscription. No API keys are needed or asked for."
     ))
+    from applypilot.claude_code import auth_status, auth_vars_present
 
-    if not Confirm.ask("Enable AI scoring and resume tailoring?", default=True):
-        console.print("[dim]Discovery-only mode. You can configure AI later with [bold]applypilot init[/bold].[/dim]")
+    if not shutil.which("claude"):
+        console.print(
+            "[yellow]Claude Code CLI not found.[/yellow] Install it from "
+            "[bold]https://claude.ai/code[/bold], run [bold]claude[/bold] once and sign in."
+        )
         return
-
-    console.print("Supported providers: [bold]Gemini[/bold] (recommended, free tier), OpenAI, local (Ollama/llama.cpp)")
-    provider = Prompt.ask(
-        "Provider",
-        choices=["gemini", "openai", "local"],
-        default="gemini",
-    )
-
-    env_lines = ["# ApplyPilot configuration", ""]
-
-    if provider == "gemini":
-        api_key = Prompt.ask("Gemini API key (from aistudio.google.com)")
-        model = Prompt.ask("Model", default="gemini-3.5-flash-lite")
-        env_lines.append(f"GEMINI_API_KEY={api_key}")
-        env_lines.append(f"LLM_MODEL={model}")
-    elif provider == "openai":
-        api_key = Prompt.ask("OpenAI API key")
-        model = Prompt.ask("Model", default="gpt-4o-mini")
-        env_lines.append(f"OPENAI_API_KEY={api_key}")
-        env_lines.append(f"LLM_MODEL={model}")
-    elif provider == "local":
-        url = Prompt.ask("Local LLM endpoint URL", default="http://localhost:8080/v1")
-        model = Prompt.ask("Model name", default="local-model")
-        env_lines.append(f"LLM_URL={url}")
-        env_lines.append(f"LLM_MODEL={model}")
-
-    env_lines.append("")
-    ENV_PATH.write_text("\n".join(env_lines), encoding="utf-8")
-    console.print(f"[green]AI configuration saved to {ENV_PATH}[/green]")
+    status = auth_status()
+    plan = status.get("subscriptionType") or status.get("planTier")
+    if status.get("loggedIn") and status.get("authMethod") == "claude.ai" and plan:
+        console.print(f"[green]Claude Code is logged in on your {plan} plan.[/green]")
+    else:
+        console.print("[yellow]Claude Code is not logged in on a Claude subscription.[/yellow] "
+                      "Run [bold]claude[/bold] and sign in with your Claude account.")
+    leaked = auth_vars_present()
+    if leaked:
+        console.print(f"[yellow]{', '.join(leaked)} is set in your shell.[/yellow] ApplyPilot removes it "
+                      "from every Claude call, but unset it so nothing bills an API account.")
 
 
 # ---------------------------------------------------------------------------
@@ -288,24 +272,6 @@ def _setup_auto_apply() -> None:
             "Install it from: [bold]https://claude.ai/code[/bold]\n"
             "Auto-apply won't work until Claude Code is installed."
         )
-
-    # Optional: CapSolver for CAPTCHAs
-    console.print("\n[dim]Some job sites use CAPTCHAs. CapSolver can handle them automatically.[/dim]")
-    if Confirm.ask("Configure CapSolver API key? (optional)", default=False):
-        capsolver_key = Prompt.ask("CapSolver API key")
-        # Append to existing .env or create
-        if ENV_PATH.exists():
-            existing = ENV_PATH.read_text(encoding="utf-8")
-            if "CAPSOLVER_API_KEY" not in existing:
-                ENV_PATH.write_text(
-                    existing.rstrip() + f"\nCAPSOLVER_API_KEY={capsolver_key}\n",
-                    encoding="utf-8",
-                )
-        else:
-            ENV_PATH.write_text(f"# ApplyPilot configuration\nCAPSOLVER_API_KEY={capsolver_key}\n", encoding="utf-8")
-        console.print("[green]CapSolver key saved.[/green]")
-    else:
-        console.print("[dim]Skipped. Add CAPSOLVER_API_KEY to .env later if needed.[/dim]")
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +403,7 @@ def run_wizard() -> None:
 
     unlock_hint = ""
     if tier == 1:
-        unlock_hint = "\n[dim]To unlock Tier 2: configure an LLM API key (re-run [bold]applypilot init[/bold]).[/dim]"
+        unlock_hint = "\n[dim]To unlock Tier 2: install Claude Code and sign in with your Claude account.[/dim]"
     elif tier == 2:
         unlock_hint = "\n[dim]To unlock Tier 3: install Claude Code CLI + Chrome.[/dim]"
 
