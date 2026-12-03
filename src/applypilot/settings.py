@@ -56,6 +56,16 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Max automatic sonnet -> opus escalations per local day.
         "opus_daily_cap": 5,
     },
+    "location": {
+        # Remote postings must cover the candidate's region (see scoring/regions.py).
+        "remote_region_rule": True,
+        "allowed_regions": [],  # empty = the region of your own state
+        "regions": {
+            "west": {"states": ["WA", "OR", "CA", "NV", "ID", "MT", "WY", "UT", "CO", "AZ", "NM", "AK", "HI"], "time_zones": ["pacific", "mountain"]},
+            "central": {"states": ["ND", "SD", "NE", "KS", "OK", "TX", "MN", "IA", "MO", "AR", "LA", "WI", "IL", "MS", "AL", "TN"], "time_zones": ["central"]},
+            "east": {"states": ["MI", "IN", "OH", "KY", "WV", "VA", "NC", "SC", "GA", "FL", "PA", "NY", "NJ", "DE", "MD", "DC", "CT", "RI", "MA", "VT", "NH", "ME"], "time_zones": ["eastern"]},
+        },
+    },
     "apply": {
         # "generated": upload the tailored resume. "file": upload resume_file
         # (default ~/.applypilot/resume.pdf) for every application instead.

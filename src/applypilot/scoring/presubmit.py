@@ -205,6 +205,12 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     elif job.get("red_flag_action") == "skip":
         reasons.append(f"red_flag: skipped by {job.get('red_flag_rule')}")
 
+    # remote region (also for packages made before the rule existed)
+    from applypilot.scoring.regions import remote_region_problem
+    problem = remote_region_problem(job, profile)
+    if problem and job.get("red_flag_action") != "skip":
+        reasons.append(f"red_flag: remote_region: {problem}")
+
     outputs = [(n, t) for n, t in (("resume", resume), ("cover letter", letter)) if t]
 
     # company

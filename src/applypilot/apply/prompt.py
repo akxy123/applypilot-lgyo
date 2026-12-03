@@ -191,6 +191,11 @@ def _build_profile_summary(profile: dict) -> str:
     return "\n".join(lines)
 
 
+def _remote_line(profile: dict) -> str:
+    from applypilot.scoring.regions import prompt_rule
+    return prompt_rule(profile) or '"Remote" in the US or "work from anywhere" -> ELIGIBLE. Apply.'
+
+
 def _build_location_check(profile: dict, search_config: dict) -> str:
     """Build the location eligibility check section of the prompt.
 
@@ -210,10 +215,10 @@ def _build_location_check(profile: dict, search_config: dict) -> str:
 
     return f"""== LOCATION CHECK (do this FIRST before any form) ==
 Read the job page. Determine the work arrangement. Then decide:
-- "Remote" in the US or "work from anywhere" -> ELIGIBLE. Apply.
+- {_remote_line(profile)}
 - "Remote" but restricted to a non-US country (e.g. "remote - Germany", "remote - EU only") -> NOT ELIGIBLE. Output RESULT:FAILED:not_eligible_location
 - "Hybrid" or "onsite" in {city_list} -> ELIGIBLE. Apply.
-- "Hybrid" or "onsite" in another US city BUT the posting also says "remote OK" or "remote option available" -> ELIGIBLE. Apply.
+- "Hybrid" or "onsite" in another US city BUT the posting also says "remote OK" or "remote option available" -> apply the remote rule above.
 - "Onsite only" or "hybrid only" in any city outside the list above with NO remote option -> NOT ELIGIBLE. Stop immediately. Output RESULT:FAILED:not_eligible_location
 - Job is in a non-US country (Germany, India, UK, Philippines, anywhere in Europe/Asia/etc.) -> NOT ELIGIBLE unless it explicitly says "US remote OK". Output RESULT:FAILED:not_eligible_location
 - Job requires fluency in a language the candidate doesn't speak (see Languages in profile) -> NOT ELIGIBLE. Output RESULT:FAILED:not_eligible_location

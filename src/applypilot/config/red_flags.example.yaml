@@ -74,6 +74,12 @@ skip:
     # plain pay are not skipped by this rule.
     enabled: true
     annual_minimum: 0
+  remote_region:
+    # Remote postings that do not cover your region (settings.yaml "location").
+    enabled: true
+  regional_variant:
+    # The same role posted per region: keep only the one for your region.
+    enabled: true
   excluded_titles:
     # Uses exclude_titles from searches.yaml, plus any extra titles here.
     enabled: true

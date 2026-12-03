@@ -53,6 +53,16 @@ apply:
   resume_upload: generated
   resume_file: ""
 
+location:
+  # Remote postings must cover your region: nationwide wording, or your states
+  # or time zone. "Columbus, OH (Remote)" alone does not count for a West candidate.
+  remote_region_rule: true
+  allowed_regions: []        # empty = the region of your own state, e.g. [west, central]
+  regions:
+    west: {states: [WA, 'OR', CA, NV, ID, MT, WY, UT, CO, AZ, NM, AK, HI], time_zones: [pacific, mountain]}
+    central: {states: [ND, SD, NE, KS, OK, TX, MN, IA, MO, AR, LA, WI, IL, MS, AL, TN], time_zones: [central]}
+    east: {states: [MI, IN, OH, KY, WV, VA, NC, SC, GA, FL, PA, NY, NJ, DE, MD, DC, CT, RI, MA, VT, NH, ME], time_zones: [eastern]}
+
 llm:
   # Every AI step (enrichment fallback, scoring, tailoring, cover letters,
   # the review step, email tracking, apply) runs through the Claude Code CLI

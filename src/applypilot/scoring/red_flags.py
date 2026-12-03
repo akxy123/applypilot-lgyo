@@ -273,6 +273,22 @@ def evaluate(job: dict, rules: dict, *, profile: dict | None = None,
         return rule if rule.get("enabled", True) else None
 
     # ── skip rules ──
+    from applypilot.scoring.regions import allowed_regions, base_title, remote_region_problem, title_region
+    if on(skip, "remote_region") is not None:
+        problem = remote_region_problem(job, profile)
+        if problem:
+            return SKIP, "remote_region", problem
+    if on(skip, "regional_variant") is not None and others:
+        mine, allowed = title_region(title), allowed_regions(profile)
+        if allowed and mine not in allowed:
+            company = (display_company(job) or "").strip().lower()
+            for other in others:
+                if (company and other.get("url") != job.get("url") and other.get("red_flag_action") != SKIP
+                        and company == (display_company(other) or "").strip().lower()
+                        and base_title(other.get("title") or "") == base_title(title)
+                        and title_region(other.get("title") or "") in allowed):
+                    return SKIP, "regional_variant", f"your region has its own posting: {other.get('url')}"
+
     if (r := on(skip, "excluded_titles")) is not None:
         titles = list(excluded_titles if excluded_titles is not None else _excluded_titles())
         titles += [str(t) for t in r.get("extra") or []]
@@ -355,6 +371,9 @@ def _find_duplicate(job: dict, others: list[dict], threshold: float, display_com
             continue
         if (other.get("discovered_at") or "", other.get("url") or "") >= mine:
             continue  # only an earlier posting can be the original
+        from applypilot.scoring.regions import title_region
+        if title_region(job.get("title") or "") != title_region(other.get("title") or ""):
+            continue  # regional variants are separate openings
         same_desc = fp is not None and fp == _desc_fingerprint(other) and \
             _norm_title(other.get("title") or "") == title
         same_company = company and company == (display_company(other) or "").strip().lower()
@@ -405,7 +424,7 @@ def screen_jobs(conn, jobs: list[dict], *, profile: dict | None = None,
             profile = {}
     excluded = _excluded_titles()
     others = [dict(r) for r in conn.execute(
-        "SELECT url, title, company, site, strategy, application_url, discovered_at, "
+        "SELECT url, title, company, site, strategy, application_url, discovered_at, location, "
         "full_description, red_flag_action FROM jobs"
     ).fetchall()]
     now = datetime.now(UTC).isoformat()
