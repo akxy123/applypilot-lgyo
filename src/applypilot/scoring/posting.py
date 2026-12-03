@@ -56,8 +56,12 @@ def _same_opening(title: str, page: dict) -> bool:
     return bool(wanted) and all(re.search(rf"\b{re.escape(w)}\b", seen) for w in wanted)
 
 
-def employer_description(job: dict, fetch: Callable[[str], dict]) -> tuple[str, str] | None:
-    """(description, url) from the employer's own page for this opening, or None."""
+def employer_description(job: dict, fetch: Callable[[str], dict],
+                         notes: list[str] | None = None) -> tuple[str, str] | None:
+    """(description, url) from the employer's own page for this opening, or None.
+
+    ``notes`` collects, per page tried, why it would not do.
+    """
     start = job.get("application_url") or job.get("url") or ""
     queue, tried = [urljoin(job.get("url") or "", start), job.get("url") or ""], set()
     minimum = int(_config().get("min_description_chars") or 0)
@@ -71,6 +75,16 @@ def employer_description(job: dict, fetch: Callable[[str], dict]) -> tuple[str, 
         text = (page.get("full_description") or "").strip()
         if not is_aggregator(final) and len(text) >= minimum and _same_opening(job.get("title") or "", page):
             return text, final
+        if notes is not None:
+            host = urlsplit(final).hostname or final[:40]
+            if is_aggregator(final):
+                problem = "is still the aggregator"
+            elif len(text) < minimum:
+                problem = f"gave only {len(text)} characters"
+            else:
+                problem = "shows a different opening"
+            if f"{host} {problem}" not in notes:
+                notes.append(f"{host} {problem}")
         onward = page.get("application_url")
         if onward:
             queue.insert(0, urljoin(final, onward))
@@ -114,8 +128,9 @@ def ensure_full_descriptions(conn, jobs: list[dict], fetch: Callable[[str], dict
             continue
         if job.get("description_fetch_failed_at"):
             continue
+        notes: list[str] = []
         try:
-            found = employer_description(job, fetch or browser_fetch)
+            found = employer_description(job, fetch or browser_fetch, notes)
         except FetchUnavailable as exc:
             log.error("Not scored, will try again next run: %s", exc)
             continue
@@ -126,17 +141,18 @@ def ensure_full_descriptions(conn, jobs: list[dict], fetch: Callable[[str], dict
             job.update(full_description=text, application_url=url, description_source="employer")
             ready.append(job)
             continue
-        mark_incomplete(conn, job["url"], why)
+        mark_incomplete(conn, job["url"], why, notes)
         log.info("Not scored [%s] %s: %s", RULE, (job.get("title") or "?")[:60], why)
     commit_with_retry(conn)
     return ready
 
 
-def mark_incomplete(conn, url: str, why: str) -> None:
+def mark_incomplete(conn, url: str, why: str, notes: list[str] | None = None) -> None:
     now = datetime.now(UTC).isoformat()
     conn.execute("UPDATE jobs SET red_flag_action = 'manual', red_flag_rule = ?, red_flag_detail = ?, "
                  "description_fetch_failed_at = ? WHERE url = ?",
-                 (RULE, f"{why}; the employer's own page could not be read", now, url))
+                 (RULE, f"{why}; the employer's own page could not be read"
+                  + (f" ({'; '.join(notes)})" if notes else ""), now, url))
 
 
 # ── The apply agent's report on the live page ───────────────────────────────

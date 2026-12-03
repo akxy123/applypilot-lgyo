@@ -37,7 +37,7 @@ def _reasons(job: dict) -> list[str]:
             text = f"{rule.removeprefix('escalation_')} failed after retries: {job.get('red_flag_detail') or ''}".strip()
         else:
             text = RULE_REASONS.get(rule, rule or "marked for manual review")
-            if rule == "different_posting" and job.get("red_flag_detail"):
+            if rule in ("different_posting", "incomplete_description") and job.get("red_flag_detail"):
                 text = job["red_flag_detail"]
         reasons.append(text)
     if job.get("apply_error") in _AUTH_ERRORS:

@@ -79,3 +79,10 @@ def test_a_missing_browser_does_not_give_up_on_the_posting(seed_job):
     row = conn.execute("SELECT red_flag_rule, description_fetch_failed_at FROM jobs WHERE url=?",
                        (job["url"],)).fetchone()
     assert tuple(row) == (None, None)
+
+
+def test_the_reason_says_what_each_page_did(seed_job):
+    conn, job = seeded(seed_job)
+    posting.ensure_full_descriptions(conn, [job], fetch=lambda url: {"final_url": url, "full_description": ""})
+    reason = manual_jobs(conn)[0]["manual_reasons"][0]
+    assert "could not be read" in reason and "talent.com is still the aggregator" in reason
