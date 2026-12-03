@@ -668,6 +668,133 @@ def dashboard() -> None:
     open_dashboard()
 
 
+@app.command()
+def doctor() -> None:
+    """Check your setup and diagnose missing requirements."""
+    import os
+    import shutil
+
+    from applypilot.config import (
+        ENV_PATH,
+        PROFILE_PATH,
+        RESUME_PATH,
+        RESUME_PDF_PATH,
+        SEARCH_CONFIG_PATH,
+        TIER_COMMANDS,
+        TIER_LABELS,
+        get_chrome_path,
+        get_tier,
+        load_env,
+    )
+
+    # Deliberately no _bootstrap(): doctor must not create dirs or migrate the DB.
+    load_env()
+
+    ok_mark = "[green]OK[/green]"
+    fail_mark = "[red]MISSING[/red]"
+    warn_mark = "[yellow]WARN[/yellow]"
+    opt_mark = "[dim]optional[/dim]"
+
+    results: list[tuple[str, str, str]] = []  # (check, status, note)
+
+    # --- Tier 1: files and discovery ---
+    if PROFILE_PATH.exists():
+        results.append(("profile.json", ok_mark, str(PROFILE_PATH)))
+    else:
+        results.append(("profile.json", fail_mark, "Run 'applypilot init' to create"))
+
+    if RESUME_PATH.exists():
+        results.append(("resume.txt", ok_mark, str(RESUME_PATH)))
+    elif RESUME_PDF_PATH.exists():
+        results.append(("resume.txt", warn_mark, "Only PDF found; plain text is needed for AI stages"))
+    else:
+        results.append(("resume.txt", fail_mark, "Run 'applypilot init' to add your resume"))
+
+    if SEARCH_CONFIG_PATH.exists():
+        results.append(("searches.yaml", ok_mark, str(SEARCH_CONFIG_PATH)))
+    else:
+        results.append(("searches.yaml", warn_mark, "Will use the example config; run 'applypilot init'"))
+
+    if ENV_PATH.exists():
+        results.append((".env", ok_mark, str(ENV_PATH)))
+    else:
+        results.append((".env", warn_mark, "No .env file; API keys must come from the environment"))
+
+    try:
+        import jobspy  # noqa: F401
+
+        results.append(("python-jobspy", ok_mark, "Job board scraping available"))
+    except ImportError:
+        results.append(("python-jobspy", warn_mark,
+                        "pip install --no-deps python-jobspy && pip install pydantic tls-client requests markdownify regex"))
+
+    # --- Tier 2: LLM provider (presence only; values are never printed) ---
+    model = os.environ.get("LLM_MODEL") or "built-in default"
+    quality = os.environ.get("LLM_MODEL_QUALITY")
+    model_note = f"{model}" + (f", quality: {quality}" if quality else "")
+    if os.environ.get("GEMINI_API_KEY"):
+        results.append(("LLM API key", ok_mark, f"Gemini ({model_note})"))
+    elif os.environ.get("OPENAI_API_KEY"):
+        results.append(("LLM API key", ok_mark, f"OpenAI ({model_note})"))
+    elif os.environ.get("LLM_URL"):
+        results.append(("LLM API key", ok_mark, f"Local endpoint ({model_note})"))
+    else:
+        results.append(("LLM API key", fail_mark,
+                        "Set GEMINI_API_KEY in ~/.applypilot/.env (run 'applypilot init')"))
+
+    extra = [name for key, name in (("OPENAI_API_KEY", "OpenAI"), ("DEEPSEEK_API_KEY", "DeepSeek"),
+                                    ("ANTHROPIC_API_KEY", "Anthropic")) if os.environ.get(key)]
+    results.append(("LLM fallbacks", ok_mark if extra else opt_mark,
+                    ", ".join(extra) if extra else "None configured; only the primary provider is used"))
+
+    # --- Tier 3: auto-apply ---
+    claude_bin = shutil.which("claude")
+    if claude_bin:
+        results.append(("Claude Code CLI", ok_mark, claude_bin))
+    else:
+        results.append(("Claude Code CLI", fail_mark, "Install from https://claude.ai/code (needed for auto-apply)"))
+
+    try:
+        results.append(("Chrome/Chromium", ok_mark, get_chrome_path()))
+    except FileNotFoundError:
+        results.append(("Chrome/Chromium", fail_mark,
+                        "Install Chrome or set CHROME_PATH (needed for auto-apply)"))
+
+    npx_bin = shutil.which("npx")
+    if npx_bin:
+        results.append(("Node.js (npx)", ok_mark, npx_bin))
+    else:
+        results.append(("Node.js (npx)", fail_mark, "Install Node.js 18+ from nodejs.org (needed for auto-apply)"))
+
+    if os.environ.get("CAPSOLVER_API_KEY"):
+        results.append(("CapSolver API key", warn_mark,
+                        "Enabled; CLAUDE.md security decision #17 recommends leaving it off"))
+    else:
+        results.append(("CapSolver API key", opt_mark, "Not set"))
+
+    # --- Render ---
+    console.print()
+    console.print("[bold]ApplyPilot Doctor[/bold]\n")
+    col_w = max(len(r[0]) for r in results) + 2
+    for check, status, note in results:
+        console.print(f"  {check}{' ' * (col_w - len(check))}{status}  [dim]{note}[/dim]")
+    console.print()
+
+    tier = get_tier()
+    console.print(f"[bold]Current tier: Tier {tier} ({TIER_LABELS[tier]})[/bold]")
+    for t in range(1, 4):
+        cmds = ", ".join(TIER_COMMANDS[t])
+        if t <= tier:
+            console.print(f"  [green]Tier {t} {TIER_LABELS[t]}: available[/green]  [dim]({cmds})[/dim]")
+        else:
+            console.print(f"  [dim]Tier {t} {TIER_LABELS[t]}: locked ({cmds})[/dim]")
+    if tier == 1:
+        console.print("[dim]  Tier 2 needs an LLM API key. Tier 3 also needs Claude Code CLI + Chrome.[/dim]")
+    elif tier == 2:
+        console.print("[dim]  Tier 3 needs Claude Code CLI + Chrome (and Node.js for Playwright).[/dim]")
+    console.print()
+
+
 # `applypilot human-review` was deleted in plan 5 of the apply UX overhaul.
 # The standalone HITL server (port 7373) duplicated the in-pipeline HITL
 # flow (port 7380+wid), so it was removed. Jobs that get parked as
