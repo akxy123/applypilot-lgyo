@@ -74,6 +74,24 @@ def _parse_qa_lines(output: str, job_url: str | None = None,
     return count
 
 
+def _record_application_log(output: str, job_url: str) -> None:
+    """Keep this application's answers and COMMITMENT: lines for the user's review."""
+    from applypilot.database import log_application_answer
+    for line in output.split("\n"):
+        line = line.strip()
+        tag = next((t for t in ("QA:", "COMMITMENT:") if line.startswith(t)), None)
+        if not tag:
+            continue
+        parts = [p.strip() for p in line[len(tag):].split("|")]
+        if len(parts) < 2 or not parts[0] or not parts[1]:
+            continue
+        kind = "answer"
+        if tag == "COMMITMENT:":
+            kind = parts[2].lower() if len(parts) > 2 else ""
+            kind = kind if kind in ("attestation", "commitment", "default") else "commitment"
+        log_application_answer(job_url, kind, parts[0], parts[1])
+
+
 def _infer_result_from_output(output: str) -> str | None:
     """Infer a result from agent output when no RESULT line was emitted.
 

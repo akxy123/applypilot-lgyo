@@ -246,6 +246,17 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
         )
     """)
     conn.execute("""
+        CREATE TABLE IF NOT EXISTS apply_log (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_url    TEXT NOT NULL,
+            kind       TEXT NOT NULL,   -- answer | attestation | commitment | default
+            question   TEXT NOT NULL,
+            answer     TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (job_url, kind, question, answer)
+        )
+    """)
+    conn.execute("""
         CREATE TABLE IF NOT EXISTS qa_knowledge (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             question_text   TEXT NOT NULL,
@@ -2122,6 +2133,16 @@ def question_key(text: str) -> str:
     """Generate a stable hash key for a normalized question."""
     normalized = normalize_question(text)
     return hashlib.md5(normalized.encode()).hexdigest()
+
+
+def log_application_answer(job_url: str, kind: str, question: str, answer: str,
+                           conn: sqlite3.Connection | None = None) -> None:
+    """Record, per application, an answer or commitment made for the candidate."""
+    conn = conn or get_connection()
+    conn.execute("INSERT OR IGNORE INTO apply_log (job_url, kind, question, answer, created_at) "
+                 "VALUES (?, ?, ?, ?, ?)",
+                 (job_url, kind, question, answer, datetime.now(timezone.utc).isoformat()))  # noqa: UP017 - as elsewhere here
+    commit_with_retry(conn)
 
 
 def store_qa(question: str, answer: str, source: str = "agent",

@@ -59,6 +59,7 @@ from applypilot.apply.result_handlers import (  # noqa: F401  (re-exports)
     _MANUAL_LOG,
     _parse_account_created,
     _parse_qa_lines,
+    _record_application_log,
     _infer_result_from_output,
     _is_permanent_failure,
     _log_failed_attempt,
@@ -2406,6 +2407,8 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         job_url = job.get("url")
         job_ats = detect_ats(job.get("application_url") or job_url or "")
         _parse_qa_lines(output, job_url=job_url, ats_slug=job_ats)
+        if not dry_run:
+            _record_application_log(output, job_url)
         from applypilot.scoring.posting import record_live_posting
         record_live_posting(get_connection(), job_url, output,
                             description=None if dry_run else job.get("full_description"))

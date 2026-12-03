@@ -258,13 +258,17 @@ def _build_salary_section(profile: dict) -> str:
     return "\n".join(lines)
 
 
+def _master_resume() -> str:
+    try:
+        return config.RESUME_PATH.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return "(not available: answer experience questions from the resume text above only)"
+
+
 def _build_screening_section(profile: dict) -> str:
     """Build the screening questions guidance section."""
     personal = profile["personal"]
-    exp = profile.get("experience", {})
     city = personal.get("city", "their city")
-    years = exp.get("years_of_experience_total", "multiple")
-    target_role = exp.get("target_role", personal.get("current_job_title", "software engineer"))
     work_auth = profile["work_authorization"]
 
     return f"""== SCREENING QUESTIONS (be strategic) ==
@@ -275,7 +279,12 @@ Hard facts -> answer truthfully from the profile. No guessing. This includes:
   - Criminal/background: answer from profile only
   - Languages: ONLY claim proficiency in languages listed in the APPLICANT PROFILE above. If asked about ANY other language (German, Mandarin, Japanese, etc.), answer NO / Not proficient. Never fabricate language skills.
 
-Skills and tools -> be confident about TECHNICAL skills. This candidate is a {target_role} with {years} years experience. If the question asks "Do you have experience with [tool]?" and it's in the same domain (DevOps, backend, ML, cloud, automation), answer YES. Software engineers learn tools fast. Don't sell short. But NEVER claim fluency in human languages not listed in the profile.
+EXPERIENCE questions (anything about what the candidate has done: "Do you have 5+ years with this tool?", "Have you led a team of ten?", years with a tool or task) -> answer Yes, or give a number, ONLY if the MASTER RESUME supports it. If it does not, answer No or the closest truthful option. This outranks answers remembered from earlier forms and anything the posting hopes to hear. Never stretch.
+
+Everything else without an answer in the profile -> use a sensible default and carry on; do not pause for it: related to an employee = No; worked or applied there before = No; current employer is their client, vendor or partner = No; willing to travel as the posting describes = Yes; interview rules, truthfulness, data processing and similar attestations = Yes / I agree; how you heard = job board.
+
+LOG every attestation, commitment and defaulted answer, one line each, as you give it (including boxes you tick):
+COMMITMENT:{{question or statement}}|{{your answer}}|{{attestation, commitment or default}}
 
 Open-ended questions ("Why do you want this role?", "Tell us about yourself", "What interests you?") -> Write 2-3 sentences. Be specific to THIS job. Reference something from the job description. Connect it to a real achievement from the resume. No generic fluff. No "I am passionate about..." -- sound like a real person.
 
@@ -801,6 +810,9 @@ Cover Letter {doc_format.upper()} (upload if asked): {cl_upload_path or "N/A"}
 
 == RESUME TEXT (use when filling text fields) ==
 {tailored_resume}
+
+== MASTER RESUME (the only evidence for experience questions; do not upload or paste it) ==
+{_master_resume()}
 
 == COVER LETTER TEXT (paste if text field, upload {doc_format.upper()} if file field) ==
 {cl_display}

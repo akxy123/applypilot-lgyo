@@ -746,12 +746,19 @@ def check() -> None:
 
 
 @app.command()
-def review() -> None:
+def review(
+    applied: bool = typer.Option(False, "--applied", help="Report what was already submitted instead."),
+    hours: float = typer.Option(24, "--hours", help="With --applied: how far back to look."),
+) -> None:
     """Write review_for_ai.md: every waiting package, to read before applying."""
     _bootstrap()
 
-    from applypilot.scoring.review_pack import write_review_pack
+    from applypilot.scoring.review_pack import write_applied_pack, write_review_pack
 
+    if applied:
+        path, count = write_applied_pack(hours=hours)
+        console.print(f"{count} submitted application(s) written to {path}")
+        return
     path, count = write_review_pack()
     console.print(f"{count} package(s) written to {path}")
 

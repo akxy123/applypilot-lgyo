@@ -44,6 +44,7 @@ Setup shows you where the `applypilot` program is (`.venv/bin/applypilot` on Mac
 
 1. `applypilot run` finds jobs, scores them and writes application packages.
 2. **Read `review_for_ai.md`** in the `.applypilot` folder in your home folder, before any apply. It has each posting, the resume and letter exactly as they would be sent, and your original resume. Check every claim. You can paste the file into Claude and ask what is wrong with it. (`applypilot review` refreshes it.)
+   After live applications, `applypilot review --applied` writes what was sent, with every **commitment made on your behalf** (attestations, defaulted answers) for you to check.
 3. `applypilot apply --limit 1 --workers 1` is a **dry run**: it fills a form and stops. Nothing is submitted.
 4. Only adding `--live` submits.
 
