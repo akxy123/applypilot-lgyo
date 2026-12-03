@@ -621,6 +621,23 @@ def _prompt_user_for_qa(console: Console, worker_id: int,
 # Main entry point (called from cli.py)
 # ---------------------------------------------------------------------------
 
+def plan_workers(limit: int, workers: int, target_url: str | None = None,
+                 continuous: bool = False) -> list[int]:
+    """Jobs each worker may take; 0 means keep polling.
+
+    One posting needs one worker and one attempt, and a limit never leaves a
+    spare worker with 0 (which would apply without any limit).
+    """
+    workers = max(1, workers)
+    if target_url:
+        return [1]
+    if continuous or not limit:
+        return [0] * workers
+    workers = min(workers, limit)
+    base, extra = divmod(limit, workers)
+    return [base + (1 if i < extra else 0) for i in range(workers)]
+
+
 def main(limit: int = 1, target_url: str | None = None,
          min_score: int | None = None, max_score: int | None = None,
          max_age_days: int | None = None,
@@ -688,12 +705,9 @@ def main(limit: int = 1, target_url: str | None = None,
         console.print(f"[yellow]Re-queued {_nh_count} needs_human job(s) from previous session[/yellow]")
         logger.info("Startup: re-queued %d needs_human jobs from previous session", _nh_count)
 
-    if continuous:
-        effective_limit = 0
-        mode_label = "continuous"
-    else:
-        effective_limit = limit
-        mode_label = f"{limit} jobs"
+    limits = plan_workers(limit, workers, target_url, continuous)
+    workers = len(limits)
+    mode_label = f"{sum(limits)} jobs" if all(limits) else "continuous"
 
     # Initialize dashboard for all workers
     for i in range(workers):
@@ -747,14 +761,6 @@ def main(limit: int = 1, target_url: str | None = None,
             refresh_thread.start()
 
             # Always use executor — main thread handles Q&A input
-            if effective_limit:
-                base = effective_limit // workers
-                extra = effective_limit % workers
-                limits = [base + (1 if i < extra else 0)
-                          for i in range(workers)]
-            else:
-                limits = [0] * workers  # continuous mode
-
             # Prevent Chrome windows from stealing keyboard focus while workers run.
             # Restores the previous GNOME focus-new-windows setting when done.
             _prev_focus_mode = prevent_focus_stealing() if (no_focus and not headless) else None
