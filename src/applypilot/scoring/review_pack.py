@@ -46,6 +46,9 @@ def build_review_pack(conn=None) -> tuple[str, int]:
     for number, job in enumerate(jobs, 1):
         check = check_package(conn, job, profile, master, settings)
         result = "PASS" if check.passed else "FAIL: " + "; ".join(check.reasons)
+        threshold = settings_mod.min_score()
+        if job.get("fit_score") is not None and job["fit_score"] < threshold:
+            result += f" (below your score threshold of {threshold}: apply will not send it)"
         if config.is_manual_ats(job.get("application_url")):
             result += " (apply by hand: this site is never auto-applied)"
         lines += [
