@@ -82,6 +82,32 @@ def numbers_in(text: str) -> set[str]:
     return {c for c in (_number_core(m.group(0)) for m in _NUMBER.finditer(text or "")) if c}
 
 
+# Meeting and schedule lengths ("a 20-minute call") are not claimed metrics.
+_DURATION = re.compile(r"(?<![\w$.])\d{1,3}\s*-?\s*(?:minute|min|hour|day|week)s?\b", re.IGNORECASE)
+# A sentence in which the candidate claims something about their own results.
+_OWN_CLAIM = re.compile(
+    r"\bI(?:'ve|'d)?\s+(?:have\s+)?(?:also\s+)?(?:closed|generated|grew|drove|booked|sold|cut|reduced|"
+    r"increased|managed|achieved|hit|reached|exceeded|beat|delivered|built|sourced|sent|ranked|placed|won|"
+    r"earned|added|produced|raised|lifted|made|carried|ran|led|signed)\b|\bmy\s+(?:\w+\s+){0,2}"
+    r"(?:quota|record|results|pipeline|revenue|attainment)\b", re.IGNORECASE)
+
+
+def unsupported_numbers(text: str, allowed: set[str], posting: str = "") -> list[str]:
+    """Figures in ``text`` that are not backed by the candidate's resume.
+
+    For a letter, pass the posting: quoting the posting's own figures is fine
+    unless the sentence claims them as the candidate's results.
+    """
+    from_posting = numbers_in(posting)
+    unknown: set[str] = set()
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", _DURATION.sub(" ", text or "")):
+        extra = numbers_in(sentence) - allowed
+        if posting and not _OWN_CLAIM.search(sentence):
+            extra -= from_posting
+        unknown |= extra
+    return sorted(unknown, key=lambda x: (len(x), x))
+
+
 def _strip_header(resume: str) -> str:
     """Resume body without the code-injected header (name, title, contact)."""
     parts = resume.split("\n\n", 1)
@@ -224,7 +250,10 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     allowed_numbers |= numbers_in(str(((profile or {}).get("experience") or {}).get("years_of_experience_total") or ""))
     for name, text in outputs:
         body = _strip_header(text) if name == "resume" else text
-        unknown = sorted(numbers_in(body) - allowed_numbers, key=lambda x: (len(x), x))
+        posting = ""
+        if name == "cover letter":
+            posting = "\n".join(str(job.get(k) or "") for k in ("title", "salary", "full_description"))
+        unknown = unsupported_numbers(body, allowed_numbers, posting)
         if unknown:
             reasons.append(f"numbers: {name} has figures not in resume.txt: {', '.join(unknown)}")
 

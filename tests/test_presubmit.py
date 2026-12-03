@@ -189,3 +189,14 @@ def test_equivalent_figures_and_experience_with_a_board_are_not_flagged():
     assert job_boards_named("I ran LinkedIn Advertising campaigns.", "", master) == []
     assert job_boards_named("I am drawn to LinkedIn.", "", master) == ["linkedin"]
     assert job_boards_named("I am drawn to Indeed.", "", master) == ["indeed"]
+
+
+def test_posting_figures_and_durations_allowed_but_claims_flagged():
+    from applypilot.scoring.presubmit import numbers_in, unsupported_numbers
+    allowed = numbers_in(MASTER)
+    posting = "Offer a 10% off coupon. Manage 500+ accounts."
+    ok = "Your 10% off coupon is a clear offer. Your 500+ accounts need triage. Could we set up a 20-minute call?"
+    assert unsupported_numbers(ok, allowed, posting) == []
+    assert unsupported_numbers("I closed 500 new accounts.", allowed, posting) == ["500"]
+    assert unsupported_numbers("My win rate rose 37%.", allowed, posting) == ["37"]
+    assert unsupported_numbers("I managed 500+ accounts.", allowed, "") == ["500"]
