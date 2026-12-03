@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_package_version_matches_the_release():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert project["version"] == __version__ == "1.0.0b2"
+    assert project["version"] == __version__ == "1.0.0b3"
 
 
 def test_doctor_prints_it(monkeypatch):
