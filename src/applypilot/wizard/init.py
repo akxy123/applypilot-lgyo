@@ -89,16 +89,24 @@ def _setup_profile() -> dict:
         "email": Prompt.ask("Email address"),
         "phone": Prompt.ask("Phone number", default=""),
         "city": Prompt.ask("City"),
+        "province_state": Prompt.ask("State or province", default=""),
+        "postal_code": Prompt.ask("Postal / ZIP code", default=""),
+        "address": Prompt.ask("Street address", default=""),
         "country": Prompt.ask("Country"),
         "linkedin_url": Prompt.ask("LinkedIn URL", default=""),
         "password": Prompt.ask("Job site password (used for login walls during auto-apply)", password=True, default=""),
     }
 
+    full_name = profile["personal"]["full_name"].split()
+    profile["personal"]["preferred_name"] = Prompt.ask("Preferred first name",
+                                                       default=full_name[0] if full_name else "")
+
     # -- Work Authorization --
     console.print("\n[bold cyan]Work Authorization[/bold cyan]")
     profile["work_authorization"] = {
-        "legally_authorized": Confirm.ask("Are you legally authorized to work in your target country?"),
-        "needs_sponsorship": Confirm.ask("Will you now or in the future need sponsorship?"),
+        "legally_authorized_to_work": "Yes" if Confirm.ask(
+            "Are you legally authorized to work in your target country?") else "No",
+        "require_sponsorship": "Yes" if Confirm.ask("Will you now or in the future need sponsorship?") else "No",
     }
 
     # -- Compensation --
@@ -119,18 +127,18 @@ def _setup_profile() -> dict:
     profile["experience"] = {
         "years_of_experience_total": Prompt.ask("Years of professional experience", default=""),
         "education_level": Prompt.ask("Highest education (e.g. Bachelor's, Master's, PhD, Self-taught)", default=""),
-        "current_title": Prompt.ask("Current/most recent job title", default=""),
+        "current_job_title": Prompt.ask("Current/most recent job title", default=""),
+        "target_role": Prompt.ask("Role you are looking for (e.g. Product Designer)", default=""),
     }
 
     # -- Skills Boundary --
-    console.print("\n[bold cyan]Skills[/bold cyan] (comma-separated)")
-    langs = Prompt.ask("Programming languages", default="")
-    frameworks = Prompt.ask("Frameworks & libraries", default="")
-    tools = Prompt.ask("Tools & platforms (e.g. Docker, AWS, Git)", default="")
+    console.print("\n[bold cyan]Skills[/bold cyan] (comma-separated; only skills you really have)")
+    core = Prompt.ask("Core skills (e.g. UX Research, Negotiation)", default="")
+    tools = Prompt.ask("Tools & software (e.g. Figma, Salesforce)", default="")
+    spoken = Prompt.ask("Languages you speak", default="English")
     profile["skills_boundary"] = {
-        "programming_languages": [s.strip() for s in langs.split(",") if s.strip()],
-        "frameworks": [s.strip() for s in frameworks.split(",") if s.strip()],
-        "tools": [s.strip() for s in tools.split(",") if s.strip()],
+        key: [v.strip() for v in value.split(",") if v.strip()]
+        for key, value in (("skills", core), ("tools", tools), ("languages", spoken))
     }
 
     # -- Resume Facts (preserved truths for tailoring) --
@@ -150,7 +158,7 @@ def _setup_profile() -> dict:
     # -- EEO Voluntary (defaults) --
     profile["eeo_voluntary"] = {
         "gender": "Decline to self-identify",
-        "ethnicity": "Decline to self-identify",
+        "race_ethnicity": "Decline to self-identify",
         "veteran_status": "Decline to self-identify",
         "disability_status": "Decline to self-identify",
     }
