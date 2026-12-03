@@ -11,6 +11,7 @@ import logging
 import platform
 import queue
 import re
+import shutil
 import signal
 import socketserver
 import sqlite3
@@ -34,7 +35,7 @@ from applypilot.database import (
 )
 from applypilot.apply import prompt as prompt_mod
 from applypilot.apply.dry_run import BLOCKED_TOOLS as dry_run_blocked_tools
-from applypilot.claude_code import claude_subprocess_env
+from applypilot.claude_code import claude_executable, claude_subprocess_env
 from applypilot.settings import min_score as configured_min_score
 from applypilot.apply.chrome import (  # noqa: F401  (re-exports)
     launch_chrome, cleanup_worker, kill_all_chrome,
@@ -209,7 +210,7 @@ def _run_mini_task(worker_id: int, cdp_port: int, instructions: str) -> subproce
 
     proc = subprocess.Popen(
         [
-            "claude",
+            claude_executable(),
             "--model", "sonnet",
             "-p",
             "--mcp-config", str(mcp_config_path),
@@ -1276,7 +1277,7 @@ def _trigger_gmail_reauth() -> dict:
     """
     try:
         proc = subprocess.Popen(
-            ["npx", "-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11", "auth"],
+            [shutil.which("npx") or "npx", "-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11", "auth"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
@@ -1349,6 +1350,14 @@ def _refresh_gmail_token() -> bool:
 # MCP config
 # ---------------------------------------------------------------------------
 
+def _npx_server(args: list[str]) -> dict:
+    """An MCP server run through npx. On Windows npx is a .cmd script, which
+    can only be started through cmd."""
+    if platform.system() == "Windows":
+        return {"command": "cmd", "args": ["/c", "npx", *args]}
+    return {"command": "npx", "args": args}
+
+
 def _make_mcp_config(cdp_port: int, worker_id: int = 0) -> dict:
     """Build MCP config dict for a specific CDP port.
 
@@ -1364,25 +1373,21 @@ def _make_mcp_config(cdp_port: int, worker_id: int = 0) -> dict:
     vp = get_worker_viewport(worker_id)
     return {
         "mcpServers": {
-            "playwright": {
-                "command": "npx",
-                "args": [
+            "playwright": _npx_server([
                     # Pinned (was @latest — every apply run re-resolved the tag,
                     # so a compromised release would be picked up within hours).
                     # Bump deliberately after a release has soaked ~2 weeks;
                     # check `npm view @playwright/mcp@<v> dist.attestations.url`.
+                    "-y",
                     "@playwright/mcp@0.0.75",
                     f"--cdp-endpoint=http://localhost:{cdp_port}",
                     f"--viewport-size={vp[0]}x{vp[1]}",
                     f"--user-agent={_get_real_user_agent()}",
-                ],
-            },
-            "gmail": {
-                "command": "npx",
+            ]),
+            "gmail": _npx_server(
                 # Pinned: this package holds the Gmail OAuth tokens. 1.1.11
                 # verified byte-identical to the registry tarball 2026-06-10.
-                "args": ["-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11"],
-            },
+                ["-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11"]),
         }
     }
 
@@ -2127,7 +2132,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
 
     # Build claude command
     cmd = [
-        "claude",
+        claude_executable(),
         "--model", model,
         "-p",
         "--mcp-config", str(mcp_config_path),
