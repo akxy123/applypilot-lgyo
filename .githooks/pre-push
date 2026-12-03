@@ -1,19 +1,89 @@
 #!/usr/bin/env bash
-# Mirror the GitHub Actions CI gate locally so lint/test failures are caught
-# before they reach the remote. Bypass with `git push --no-verify` if needed.
+# Local mirror of the CI gate, scoped so pre-existing upstream debt doesn't
+# block every push:
+#   - ruff lints only the Python files this branch changed versus its
+#     merge-base with origin/main (falls back to all of src/ if there is none).
+#   - pytest runs the whole suite but fails only on tests that are NOT listed in
+#     .githooks/pytest-baseline.txt (known failures on main).
+# Bypass with `git push --no-verify` if needed.
 set -euo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
-# Prefer the project venv tools; fall back to whatever is on PATH.
-if [ -x ".venv/bin/ruff" ]; then RUFF=".venv/bin/ruff"; else RUFF="ruff"; fi
-if [ -x ".venv/bin/pytest" ]; then PYTEST=".venv/bin/pytest"; else PYTEST="pytest"; fi
+PY=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then
+    PY="$cand"; break
+  fi
+done
+[ -n "$PY" ] || { echo "pre-push: no working Python found" >&2; exit 1; }
 
-echo "pre-push: ruff check src/"
-"$RUFF" check src/
+# Prefer the project venv tools; fall back to whatever is on PATH, then `python -m`.
+if [ -x ".venv/bin/ruff" ]; then RUFF=(".venv/bin/ruff")
+elif command -v ruff >/dev/null 2>&1; then RUFF=(ruff)
+else RUFF=("$PY" -m ruff); fi
+if [ -x ".venv/bin/pytest" ]; then PYTEST=(".venv/bin/pytest")
+elif command -v pytest >/dev/null 2>&1; then PYTEST=(pytest)
+else PYTEST=("$PY" -m pytest); fi
 
-echo "pre-push: pytest tests/"
-"$PYTEST" tests/ -q
+# --- ruff: changed Python files only ---------------------------------------
+BASE="$(git merge-base HEAD origin/main 2>/dev/null || true)"
+if [ -n "$BASE" ]; then
+  CHANGED=()
+  while IFS= read -r -d '' f; do
+    [ -f "$f" ] && CHANGED+=("$f")
+  done < <(git diff -z --name-only --diff-filter=ACMR "$BASE" HEAD -- '*.py')
+  if [ "${#CHANGED[@]}" -eq 0 ]; then
+    echo "pre-push: ruff skipped (no Python files changed since ${BASE:0:7})"
+  else
+    echo "pre-push: ruff check on ${#CHANGED[@]} changed file(s) since ${BASE:0:7}"
+    "${RUFF[@]}" check "${CHANGED[@]}"
+  fi
+else
+  echo "pre-push: no merge-base with origin/main, linting all of src/"
+  "${RUFF[@]}" check src/
+fi
 
+# --- pytest: fail only on failures not in the baseline ---------------------
+BASELINE=".githooks/pytest-baseline.txt"
+echo "pre-push: pytest tests/ (baseline: $BASELINE)"
+set +e
+OUT="$("${PYTEST[@]}" tests/ -q -rfE -p no:cacheprovider 2>&1)"
+RC=$?
+set -e
+echo "$OUT" | tail -n 3
+
+# rc 0 = all passed, 1 = some tests failed; anything else = pytest itself broke.
+if [ "$RC" -ne 0 ] && [ "$RC" -ne 1 ]; then
+  echo "$OUT" | tail -n 30
+  echo "pre-push: pytest exited with $RC (collection/usage error)" >&2
+  exit 1
+fi
+
+NEW="$(printf '%s\n' "$OUT" | "$PY" -c '
+import re, sys
+base = set()
+try:
+    for line in open(sys.argv[1], encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            base.add(line)
+except FileNotFoundError:
+    pass
+seen = set()
+for line in sys.stdin:
+    m = re.match(r"^(?:FAILED|ERROR) (\S+)", line)
+    if m:
+        node = m.group(1).replace("\\", "/")
+        if node not in base and node not in seen:
+            seen.add(node)
+            print(node)
+' "$BASELINE")"
+
+if [ -n "$NEW" ]; then
+  echo "pre-push: NEW test failures (not in $BASELINE):" >&2
+  printf '  %s\n' $NEW >&2
+  exit 1
+fi
 echo "pre-push: OK"

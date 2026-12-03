@@ -1,0 +1,13 @@
+# Known test failures on origin/main, ignored by .githooks/pre-push.
+# One pytest node id per line. Remove an entry once it is fixed.
+#
+# Recorded 2026-12-02 on Windows 10 / Python 3.13 (358 passed, 6 skipped, 6 failed).
+# Cause: _suppress_restore_nag() computes the extension ID by piping a DER key
+# through `openssl rsa -pubout -inform DER`, which fails on this machine; the
+# function logs the error and returns before patching Preferences.
+tests/test_chrome_profile.py::TestSuppressRestoreNag::test_disables_sync
+tests/test_chrome_profile.py::TestSuppressRestoreNag::test_enables_developer_mode
+tests/test_chrome_profile.py::TestSuppressRestoreNag::test_removes_in_profile_extension_entries
+tests/test_chrome_profile.py::TestSuppressRestoreNag::test_sets_new_tab_on_startup_without_worker_id
+tests/test_chrome_profile.py::TestSuppressRestoreNag::test_sets_startup_url_with_worker_id
+tests/test_chrome_profile.py::TestSuppressRestoreNag::test_suppresses_crash_restore
