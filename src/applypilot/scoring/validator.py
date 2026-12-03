@@ -101,18 +101,33 @@ def is_job_board(name: str | None) -> bool:
     return n in JOB_BOARD_NAMES or f"{n}.com" in JOB_BOARD_NAMES
 
 
+def _named_as_employer(text: str, board: str) -> bool:
+    b = re.escape(board)
+    return bool(re.search(
+        rf"\b(?:drawn to|join(?:ing)?|work(?:ing)? (?:at|for)|role at|position at|team at|opportunity at|"
+        rf"applying (?:to|at)|excited about)\s+{b}\b|\b{b}'s (?:team|mission|product|company|role)",
+        text, re.IGNORECASE))
+
+
 # URLs and bare domains, e.g. the candidate's own linkedin.com/in/... profile
 # link in a resume header or letter sign-off: never an employer mention.
 _URL_RE = re.compile(r"(?:https?://|www\.)\S+|\b[\w.-]+\.(?:com|net|org|io|co|ai)(?:/\S*)?", re.IGNORECASE)
 
 
-def job_boards_named(text: str, company: str | None = None) -> list[str]:
+def job_boards_named(text: str, company: str | None = None, master_resume: str = "") -> list[str]:
     """Job-board names mentioned in ``text``, ignoring the real employer's own
-    name and any URL (a profile link is not a claim about the employer)."""
+    name and any URL (a profile link is not a claim about the employer).
+
+    A board the master resume itself mentions (e.g. "LinkedIn Advertising" as
+    real experience) is only flagged when phrased as the employer."""
     own = (company or "").strip().lower()
     found: list[str] = []
-    for m in _JOB_BOARD_RE.finditer(_URL_RE.sub(" ", text or "")):
+    body = _URL_RE.sub(" ", text or "")
+    experienced = {b.group(1).lower() for b in _JOB_BOARD_RE.finditer(_URL_RE.sub(" ", master_resume or ""))}
+    for m in _JOB_BOARD_RE.finditer(body):
         name = m.group(1).lower()
+        if name in experienced and not _named_as_employer(body, name):
+            continue
         if own and (name == own or name in own.split()):
             continue  # the posting really is at this company
         if name not in found:
@@ -365,7 +380,7 @@ def validate_tailored_resume(text: str, profile: dict, original_text: str = "") 
 
 # ── Cover Letter Validation ──────────────────────────────────────────────
 
-def validate_cover_letter(text: str, company: str | None = None) -> dict:
+def validate_cover_letter(text: str, company: str | None = None, master_resume: str = "") -> dict:
     """Programmatic validation of a cover letter.
 
     Args:
@@ -386,7 +401,7 @@ def validate_cover_letter(text: str, company: str | None = None) -> dict:
 
     # 1b. A job board is never the employer. Any mention is rejected so the
     # letter is regenerated.
-    boards = job_boards_named(text, company)
+    boards = job_boards_named(text, company, master_resume)
     if boards:
         errors.append(
             f"Names a job board ({', '.join(boards)}); the listing source is not the employer. "

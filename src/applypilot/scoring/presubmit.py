@@ -63,10 +63,17 @@ def _txt(path: str | None) -> tuple[Path | None, str | None]:
 
 
 def _number_core(token: str) -> str:
+    """Comparable value of a figure: "600K", "$600,000" -> "600000"."""
+    suffix = re.search(r"(k|mm|m|million|billion)$", token.strip(), re.IGNORECASE)
+    scale = {"k": 10**3, "m": 10**6, "mm": 10**6, "million": 10**6, "billion": 10**9}.get(
+        suffix.group(1).lower() if suffix else "", 1)
     core = re.sub(r"[^\d.]", "", token.replace(",", ""))
     core = core.rstrip(".")
     if "." in core:
         core = core.rstrip("0").rstrip(".")
+    if core and scale > 1:
+        value = float(core) * scale
+        core = str(round(value)) if abs(value - round(value)) < 1e-6 else str(value)
     return core
 
 
@@ -175,7 +182,7 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     # allowed even when another posting in the batch is at that company.
     others = [o for o in _other_companies(conn, job) if not _names(master_resume, o)]
     for name, text in outputs:
-        boards = job_boards_named(text, company)
+        boards = job_boards_named(text, company, master_resume)
         if boards:
             reasons.append(f"company: {name} names a job board as employer ({', '.join(boards)})")
         for other in others:

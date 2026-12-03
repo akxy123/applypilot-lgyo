@@ -198,7 +198,7 @@ def generate_cover_letter(
         letter = sanitize_text(letter)  # auto-fix em dashes, smart quotes
         letter = _strip_preamble(letter)  # "Here is the letter:" before "Dear ..."
 
-        validation = validate_cover_letter(letter, company)
+        validation = validate_cover_letter(letter, company, resume_text)
         # Years and education must not exceed the candidate's real values (Fix 6).
         qual_errors = qualification_errors(letter, profile, resume_text)
         qual_errors += case_study_errors(letter, study, profile)

@@ -178,3 +178,14 @@ def test_portfolio_required_for_design_roles(env, tmp_path):
     assert any(r.startswith("portfolio:") for r in res.reasons), res.reasons
     sales = make("s")
     assert _check(conn, sales["url"]).passed
+
+
+def test_equivalent_figures_and_experience_with_a_board_are_not_flagged():
+    from applypilot.scoring.presubmit import numbers_in
+    from applypilot.scoring.validator import job_boards_named
+    assert numbers_in("$600,000 pipeline") == numbers_in("600K pipeline") == {"600000"}
+    assert numbers_in("$1.2M") == numbers_in("$1,200,000")
+    master = "Ran LinkedIn Advertising campaigns for Acme Analytics."
+    assert job_boards_named("I ran LinkedIn Advertising campaigns.", "", master) == []
+    assert job_boards_named("I am drawn to LinkedIn.", "", master) == ["linkedin"]
+    assert job_boards_named("I am drawn to Indeed.", "", master) == ["indeed"]
