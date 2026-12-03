@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Local mirror of the CI gate, scoped so pre-existing upstream debt doesn't
 # block every push:
-#   - ruff lints only the Python files this branch changed versus its
-#     merge-base with origin/main (falls back to all of src/ if there is none).
+#   - ruff checks the Python files this branch changed versus its
+#     merge-base with origin/main and fails only on lint errors that file did
+#     not already have there (falls back to all of src/ if there is no base).
 #   - pytest runs the whole suite but fails only on tests that are NOT listed in
 #     .githooks/pytest-baseline.txt (known failures on main).
 # Bypass with `git push --no-verify` if needed.
@@ -37,8 +38,44 @@ if [ -n "$BASE" ]; then
   if [ "${#CHANGED[@]}" -eq 0 ]; then
     echo "pre-push: ruff skipped (no Python files changed since ${BASE:0:7})"
   else
-    echo "pre-push: ruff check on ${#CHANGED[@]} changed file(s) since ${BASE:0:7}"
-    "${RUFF[@]}" check "${CHANGED[@]}"
+    echo "pre-push: ruff on ${#CHANGED[@]} changed file(s), failing only on errors new since ${BASE:0:7}"
+    # Compare per-file counts of (rule, message) against the merge-base version,
+    # so pre-existing upstream lint debt in a touched file doesn't block a push.
+    RUFF_CMD="$(printf '%s\n' "${RUFF[@]}")" "$PY" - "$BASE" "${CHANGED[@]}" <<'PY'
+import collections, json, os, subprocess, sys
+
+base, files = sys.argv[1], sys.argv[2:]
+ruff = os.environ["RUFF_CMD"].splitlines()
+
+def findings(path, source):
+    """Counter of (rule, message) for one file's source text."""
+    out = subprocess.run(ruff + ["check", "--output-format", "json", "--stdin-filename", path, "-"],
+                         input=source, capture_output=True, text=True, encoding="utf-8")
+    if out.returncode not in (0, 1):
+        sys.exit(f"pre-push: ruff failed on {path}:\n{out.stderr}")
+    items = json.loads(out.stdout or "[]")
+    return collections.Counter((i["code"], i["message"]) for i in items), items
+
+failed = False
+for path in files:
+    with open(path, encoding="utf-8") as fh:
+        now_counts, now_items = findings(path, fh.read())
+    old = subprocess.run(["git", "show", f"{base}:{path}"], capture_output=True, text=True, encoding="utf-8")
+    old_counts = findings(path, old.stdout)[0] if old.returncode == 0 else collections.Counter()
+    new = now_counts - old_counts
+    if new:
+        failed = True
+        print(f"pre-push: new lint errors in {path}:", file=sys.stderr)
+        for item in now_items:
+            key = (item["code"], item["message"])
+            if new[key] > 0:
+                new[key] -= 1
+                row = item["location"]["row"]
+                print(f"  {path}:{row}: {item['code']} {item['message']}", file=sys.stderr)
+    else:
+        print(f"  {path}: no new lint errors ({sum(now_counts.values())} pre-existing)")
+sys.exit(1 if failed else 0)
+PY
   fi
 else
   echo "pre-push: no merge-base with origin/main, linting all of src/"
