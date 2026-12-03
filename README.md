@@ -30,13 +30,19 @@ Three commands. That's it.
 ```bash
 pip install applypilot
 pip install --no-deps python-jobspy    # separate install (broken numpy pin in metadata)
-pip install pydantic tls-client requests markdownify regex  # jobspy runtime deps
+pip install beautifulsoup4 curl_cffi markdownify pydantic requests  # jobspy runtime deps
 applypilot init          # one-time setup: resume, profile, preferences (no API keys)
 applypilot run           # discover > enrich > score > tailor > cover letters
 applypilot apply         # browser-driven form filling (dry run: nothing is submitted)
 applypilot apply --live  # the same, but actually submits applications
 applypilot track         # scan Gmail for responses and surface action items
 ```
+
+---
+
+## Getting started with Claude Code
+
+The easiest setup: open this repository in [Claude Code](https://claude.ai/code) and type `/setup`. It checks Python, Node.js, Chrome and Claude Code; installs ApplyPilot into a virtual environment; confirms Claude Code is signed in on your Claude plan (no API keys are asked for or used); runs `applypilot doctor`; walks you through `applypilot init`, your skills allowlist, red-flag rules and salary floor (and portfolio and case studies for design roles); explains the daily cap of 15; and ends with one dry run on a posting you choose. Nothing is submitted during setup.
 
 ---
 

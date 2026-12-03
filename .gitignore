@@ -52,7 +52,9 @@ build/
 Thumbs.db
 
 # Claude Code
-.claude/
+.claude/*
+# Shared Claude Code slash commands (e.g. /setup) are part of the repo.
+!.claude/commands/
 
 # Personal config and generated outputs (lgyo fork)
 .env
