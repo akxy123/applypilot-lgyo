@@ -8,3 +8,31 @@ resume:
   #   profile: always the same title, from profile.json
   #            experience.resume_title (falls back to experience.target_role)
   header_title: posting
+
+design:
+  # Design-role support. Off by default; set enabled: true to turn it on.
+  # When on, for postings whose title matches title_include (and none of
+  # title_exclude):
+  #   - your portfolio URL (profile.json personal.portfolio_url) goes in the
+  #     resume header and in form "portfolio" / "website" fields;
+  #   - personal.portfolio_password, if set, is given to forms that ask for it;
+  #   - each cover letter cites the single best-matching case study from
+  #     profile.json "case_studies" (a list of {title, summary, url, keywords})
+  #     and never invents one;
+  #   - the pre-submit check fails a package with no portfolio URL when
+  #     require_portfolio is true.
+  # Design roles whose title names a seniority in seniority_exclude (or, if
+  # seniority_include is non-empty, a seniority not in it) are skipped.
+  enabled: false
+  require_portfolio: true
+  title_include: [designer, ux, ui/ux, ux/ui, product design, visual design, interaction design, design lead]
+  title_exclude: []
+  seniority_include: []
+  seniority_exclude: [intern, director, vp, vice president, head of, chief]
+
+apply:
+  # generated: upload the tailored resume for each posting (default).
+  # file:      upload your own resume file for every application instead;
+  #            resume_file defaults to ~/.applypilot/resume.pdf.
+  resume_upload: generated
+  resume_file: ""

@@ -126,10 +126,8 @@ def portfolio_required(job: dict, settings: dict) -> bool:
     design = settings.get("design") or {}
     if not design.get("enabled") or not design.get("require_portfolio", True):
         return False
-    # A role "requires" a portfolio when design support is on and the title
-    # matches one of the configured design titles.
-    title = (job.get("title") or "").lower()
-    return any(str(t).lower() in title for t in design.get("title_include") or [])
+    from applypilot.scoring.design_roles import is_design_role
+    return is_design_role(job, settings)
 
 
 def check_package(conn, job: dict, profile: dict, master_resume: str,

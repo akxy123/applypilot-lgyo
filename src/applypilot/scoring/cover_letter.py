@@ -161,6 +161,17 @@ def generate_cover_letter(
         f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
     )
 
+    # Design roles cite the single best-matching real case study (Fix 10).
+    from applypilot.scoring.design_roles import (
+        best_case_study,
+        case_study_errors,
+        case_study_prompt,
+        is_design_role,
+    )
+    study = best_case_study(job, profile) if is_design_role(job) else None
+    if study:
+        job_text += "\n\n" + case_study_prompt(study)
+
     avoid_notes: list[str] = []
     letter = ""
     validation: dict = {"passed": False, "errors": ["no attempts"], "warnings": []}
@@ -191,6 +202,7 @@ def generate_cover_letter(
         validation = validate_cover_letter(letter, company)
         # Years and education must not exceed the candidate's real values (Fix 6).
         qual_errors = qualification_errors(letter, profile, resume_text)
+        qual_errors += case_study_errors(letter, study, profile)
         if qual_errors:
             validation = dict(validation, passed=False,
                               errors=list(validation["errors"]) + qual_errors)

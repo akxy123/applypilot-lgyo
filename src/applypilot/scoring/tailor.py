@@ -311,6 +311,10 @@ def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
         contact_parts.append(personal["github_url"])
     if personal.get("linkedin_url"):
         contact_parts.append(personal["linkedin_url"])
+    if job is not None and personal.get("portfolio_url"):
+        from applypilot.scoring.design_roles import is_design_role
+        if is_design_role(job):
+            contact_parts.append(personal["portfolio_url"])
     if contact_parts:
         lines.append(" | ".join(contact_parts))
     lines.append("")

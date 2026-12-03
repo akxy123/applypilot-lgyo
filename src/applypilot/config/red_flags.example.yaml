@@ -103,6 +103,14 @@ manual:
       - 'in your (cover )?(note|message|email|application),? (tell|share|describe|explain|let us know)'
       - '\bscreening questions\b'
       - 'subject line'
+  unsupported_ats:
+    # Application systems the apply agent has no verified support for.
+    # Ashby: no Ashby-specific handling exists and no Ashby application has
+    # been verified end to end, so Ashby postings go to manual review.
+    # Remove a host here once applying through it has been verified.
+    enabled: true
+    hosts:
+      - 'ashbyhq.com'
   seniority_above_candidate:
     enabled: true
     title_patterns:

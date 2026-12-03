@@ -202,6 +202,12 @@ def evaluate(job: dict, rules: dict, *, profile: dict | None = None,
             if pay is not None and pay < floor:
                 return SKIP, "pay_floor", f"highest stated pay ~{pay:,.0f}/yr is below {floor:,.0f}"
 
+    # Design roles outside the configured seniority (design support only).
+    from applypilot.scoring.design_roles import seniority_skip_reason
+    design_reason = seniority_skip_reason(job)
+    if design_reason:
+        return SKIP, "design_seniority", design_reason
+
     if (r := on(skip, "duplicates")) is not None and others:
         dup = _find_duplicate(job, others, float(r.get("title_similarity") or 0.85), display_company)
         if dup:
@@ -210,6 +216,12 @@ def evaluate(job: dict, rules: dict, *, profile: dict | None = None,
     # ── manual rules ──
     if on(manual, "no_company") is not None and not display_company(job):
         return MANUAL, "no_company", "posting does not name the employer"
+
+    if (r := on(manual, "unsupported_ats")) is not None:
+        target = f"{job.get('application_url') or ''} {job.get('url') or ''}".lower()
+        for host in r.get("hosts") or []:
+            if str(host).lower() in target:
+                return MANUAL, "unsupported_ats", f"applications on {host} are not verified for auto-apply"
 
     for name in ("apply_by_email_or_form", "asks_questions_or_note"):
         r = on(manual, name)

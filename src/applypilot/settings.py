@@ -23,6 +23,22 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         #            (experience.resume_title, else target_role).
         "header_title": "posting",
     },
+    "design": {
+        # Design-role support. Off by default.
+        "enabled": False,
+        "require_portfolio": True,
+        "title_include": ["designer", "ux", "ui/ux", "ux/ui", "product design",
+                          "visual design", "interaction design", "design lead"],
+        "title_exclude": [],
+        "seniority_include": [],
+        "seniority_exclude": ["intern", "director", "vp", "vice president", "head of", "chief"],
+    },
+    "apply": {
+        # "generated": upload the tailored resume. "file": upload resume_file
+        # (default ~/.applypilot/resume.pdf) for every application instead.
+        "resume_upload": "generated",
+        "resume_file": "",
+    },
 }
 
 
