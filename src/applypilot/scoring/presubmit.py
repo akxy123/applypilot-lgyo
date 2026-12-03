@@ -211,6 +211,10 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     if problem and job.get("red_flag_action") != "skip":
         reasons.append(f"red_flag: remote_region: {problem}")
 
+    from applypilot.scoring.posting import RULE, is_aggregator
+    if job.get("description_source") != "employer" and is_aggregator(job.get("url")):
+        reasons.append(f"red_flag: {RULE}: scored from an aggregator's copy, not the employer's posting")
+
     outputs = [(n, t) for n, t in (("resume", resume), ("cover letter", letter)) if t]
 
     # company

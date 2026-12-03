@@ -513,6 +513,10 @@ def run_scoring(limit: int = 0, rescore: bool = False, workers: int = 1,
 
     # Deterministic red-flag rules run before any model call: skipped
     # postings are archived here and never reach the scorer.
+    # A stub is replaced with the employer's own description, or not scored.
+    from applypilot.scoring.posting import ensure_full_descriptions
+    jobs = ensure_full_descriptions(conn, jobs)
+
     from applypilot.scoring.red_flags import screen_jobs
     jobs = screen_jobs(conn, jobs)
     if not jobs:

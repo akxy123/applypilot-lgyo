@@ -376,6 +376,12 @@ _ALL_COLUMNS: dict[str, str] = {
     # to be current, so nothing from an older scorer or generator is sent.
     "scorer_version": "INTEGER",
     "package_version": "INTEGER",
+    # "employer" once the description came from the employer's own page
+    "description_source": "TEXT",
+    "description_fetch_failed_at": "TEXT",
+    # what the apply agent saw and used
+    "live_location": "TEXT",
+    "applied_description": "TEXT",
 }
 
 SCORER_VERSION = 12

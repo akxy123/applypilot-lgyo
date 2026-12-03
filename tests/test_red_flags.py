@@ -7,6 +7,9 @@ from applypilot.scoring import red_flags as rf
 PROFILE = {"experience": {"years_of_experience_total": "4"}}
 GH = "https://boards.greenhouse.io/acmeanalytics/jobs/1"
 
+# Long enough to count as a full description.
+FILLER = " Details of the role and the team." * 40
+
 
 def job(title="Account Executive", desc="Base salary $60,000 - $70,000 per year. Sell software.",
         company="Acme Analytics", url="https://example.com/j/1", **kw):
@@ -115,11 +118,11 @@ def test_screen_jobs_persists_and_scorer_never_sees_skips(tmp_db, seed_job, monk
 
     conn = tmp_db()
     seed_job(conn, url_suffix="ok", title="Account Executive", fit_score=None,
-             full_description="Base salary $60,000 per year.", state="enriched")
+             full_description="Base salary $60,000 per year." + FILLER, state="enriched")
     seed_job(conn, url_suffix="bad", title="Closer", fit_score=None,
-             full_description="100% commission, uncapped.", state="enriched")
+             full_description="100% commission, uncapped." + FILLER, state="enriched")
     seed_job(conn, url_suffix="form", title="Account Manager", fit_score=None,
-             full_description="Base $58,000 per year. Apply at https://forms.gle/x", state="enriched")
+             full_description="Base $58,000 per year. Apply at https://forms.gle/x" + FILLER, state="enriched")
     monkeypatch.setattr("applypilot.config.SEARCH_CONFIG_PATH", tmp_path / "searches.yaml")
     monkeypatch.setattr(scorer, "RESUME_PATH", tmp_path / "resume.txt")
     (tmp_path / "resume.txt").write_text("Jordan Sample", encoding="utf-8")

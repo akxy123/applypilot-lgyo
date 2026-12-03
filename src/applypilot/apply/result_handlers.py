@@ -182,7 +182,7 @@ def _infer_result_from_output(output: str) -> str | None:
 
 PERMANENT_FAILURES: set[str] = {
     "expired", "form_interaction_error", "browser_unavailable",
-    "not_eligible_location", "not_eligible_salary",
+    "not_eligible_location", "not_eligible_salary", "different_posting",
     "already_applied", "not_a_job_application", "unsafe_permissions",
     "unsafe_verification", "contract_only",
     "site_blocked", "cloudflare_blocked", "blocked_by_cloudflare",

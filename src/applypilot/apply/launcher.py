@@ -2406,6 +2406,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         job_url = job.get("url")
         job_ats = detect_ats(job.get("application_url") or job_url or "")
         _parse_qa_lines(output, job_url=job_url, ats_slug=job_ats)
+        from applypilot.scoring.posting import record_live_posting
+        record_live_posting(get_connection(), job_url, output,
+                            description=None if dry_run else job.get("full_description"))
 
         def _clean_reason(s: str) -> str:
             return re.sub(r'[*`"]+$', '', s).strip()

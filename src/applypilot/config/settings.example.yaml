@@ -2,6 +2,10 @@
 # Every key is optional; anything you leave out keeps the default shown here.
 
 scoring:
+  # Shorter descriptions, and aggregator copies, are replaced with the
+  # employer's own page before scoring; if that fails the job is not scored.
+  min_description_chars: 800
+  aggregator_hosts: [talent.com, experteer., jooble.org, adzuna., lensa.com, jobrapido.com, neuvoo., whatjobs.com, learn4good.com, bebee.com]
   # Lowest fit score (1-10) that gets a tailored package and that apply picks
   # up. Raise it to be pickier. --min-score overrides it for one run.
   min_score: 7

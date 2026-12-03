@@ -18,6 +18,11 @@ SETTINGS_FILE_NAME = "settings.yaml"
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "scoring": {
+        # Shorter descriptions, and copies on these sites, are replaced with the
+        # employer's own page before scoring (or the job is not scored).
+        "min_description_chars": 800,
+        "aggregator_hosts": ["talent.com", "experteer.", "jooble.org", "adzuna.", "lensa.com",
+                             "jobrapido.com", "neuvoo.", "whatjobs.com", "learn4good.com", "bebee.com"],
         # Lowest fit score that is tailored and applied to (--min-score overrides).
         "min_score": 7,
     },
