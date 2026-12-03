@@ -23,6 +23,7 @@ from rich.table import Table
 
 from applypilot.config import load_env, ensure_dirs, LOG_DIR
 from applypilot.database import init_db, get_connection, get_stats
+from applypilot.settings import min_score as configured_min_score
 
 log = logging.getLogger(__name__)
 console = Console()
@@ -307,7 +308,7 @@ def _run_tailor(min_score: int | None = None, max_age_days: int | None = None,
     """Stage: Resume tailoring — generate tailored resumes for high-fit jobs."""
     from applypilot.config import DEFAULTS
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = DEFAULTS["max_job_age_days"]
     try:
@@ -327,7 +328,7 @@ def _run_cover(min_score: int | None = None, max_age_days: int | None = None,
     """Stage: Cover letter generation."""
     from applypilot.config import DEFAULTS
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = DEFAULTS["max_job_age_days"]
     try:
@@ -461,7 +462,7 @@ def _count_pending(stage: str, min_score: int | None = None,
     from applypilot.config import DEFAULTS
 
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = DEFAULTS["max_job_age_days"]
 
@@ -500,7 +501,7 @@ def _run_stage_streaming(
     """
     from applypilot.config import DEFAULTS
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = DEFAULTS["max_job_age_days"]
     runner = _STAGE_RUNNERS[stage]
@@ -748,7 +749,7 @@ def run_pipeline(
     """
     from applypilot.config import DEFAULTS
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = DEFAULTS["max_job_age_days"]
 

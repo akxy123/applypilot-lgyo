@@ -1,8 +1,8 @@
 """Tests for funnel-optimization config additions."""
 
 def test_defaults_has_new_keys():
-    from applypilot import config
-    assert config.DEFAULTS["min_score"] == 8
+    from applypilot import config, settings
+    assert settings.min_score() == 7
     assert config.DEFAULTS["max_job_age_days"] == 14
     assert config.DEFAULTS["max_in_flight_per_company"] == 3
     assert config.DEFAULTS["in_flight_window_days"] == 30

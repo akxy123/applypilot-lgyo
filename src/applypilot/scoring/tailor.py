@@ -34,6 +34,7 @@ from applypilot.scoring.validator import (
     sanitize_text,
     validate_json_fields,
 )
+from applypilot.settings import min_score as configured_min_score
 
 log = logging.getLogger(__name__)
 
@@ -866,7 +867,7 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     """
     from applypilot.config import DEFAULTS
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
 
     profile = load_profile()
     resume_text = RESUME_PATH.read_text(encoding="utf-8")

@@ -34,6 +34,7 @@ from applypilot.database import (
 )
 from applypilot.apply import prompt as prompt_mod
 from applypilot.claude_code import claude_subprocess_env
+from applypilot.settings import min_score as configured_min_score
 from applypilot.apply.chrome import (  # noqa: F401  (re-exports)
     launch_chrome, cleanup_worker, kill_all_chrome,
     detect_ats, save_ats_session, clear_ats_session,
@@ -1446,7 +1447,7 @@ def acquire_job(target_url: str | None = None,
     from datetime import datetime, timedelta, timezone
 
     if min_score is None:
-        min_score = _cfg.DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = _cfg.DEFAULTS["max_job_age_days"]
 
@@ -1846,9 +1847,8 @@ def gen_prompt(target_url: str, min_score: int | None = None, max_score: int | N
     Returns:
         Path to the generated prompt file, or None if no job found.
     """
-    from applypilot import config as _cfg
     if min_score is None:
-        min_score = _cfg.DEFAULTS["min_score"]
+        min_score = configured_min_score()
     job = acquire_job(target_url=target_url, min_score=min_score, max_score=max_score,
                       worker_id=worker_id)
     if not job:

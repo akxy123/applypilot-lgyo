@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from applypilot.config import RESUME_PATH, load_profile, load_search_config
 from applypilot.database import SCORER_VERSION, get_connection, get_jobs_by_stage, write_with_retry
 from applypilot.llm import get_client
+from applypilot.settings import min_score as configured_min_score
 
 log = logging.getLogger(__name__)
 
@@ -416,8 +417,7 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
     Jobs that have already hit MAX_SCORE_RETRIES stay unscored indefinitely (manual rescue needed).
     """
     from applypilot.database import transition_state
-    from applypilot.config import DEFAULTS as _cfg_DEFAULTS
-    _min_score = _cfg_DEFAULTS["min_score"]
+    _min_score = configured_min_score()
 
     for r in batch:
         if r["score"] is not None:

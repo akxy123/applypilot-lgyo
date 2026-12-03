@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from applypilot.config import DB_PATH
+from applypilot.settings import min_score as configured_min_score
 
 _log = logging.getLogger(__name__)
 
@@ -999,13 +1000,12 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         "SELECT COUNT(*) FROM jobs WHERE tailored_resume_path IS NOT NULL"
     ).fetchone()[0]
 
-    from applypilot.config import DEFAULTS as _DEFAULTS
     stats["untailored_eligible"] = conn.execute(
         "SELECT COUNT(*) FROM jobs "
         "WHERE fit_score >= ? AND full_description IS NOT NULL "
         "AND tailored_resume_path IS NULL "
         "AND (eligibility IS NULL OR eligibility = 'eligible')",
-        (_DEFAULTS["min_score"],),
+        (configured_min_score(),),
     ).fetchone()[0]
 
     stats["tailor_exhausted"] = conn.execute(
@@ -1611,7 +1611,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         conn = get_connection()
 
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = DEFAULTS["max_job_age_days"]
 

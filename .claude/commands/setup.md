@@ -112,7 +112,15 @@ Ask whether they apply for design roles (product, UX, UI, visual). If yes:
   to include or exclude.
 Every write needs their approval.
 
-## 9. Daily cap
+## 9. Score threshold
+
+Explain: every posting is scored 1 to 10, and only postings at or above the
+threshold get a tailored package and can be applied to. Ask which threshold
+they want (default 7; 8 is pickier and gives fewer packages) and, with their
+approval, write it to `~/.applypilot/settings.yaml` as
+`scoring: {min_score: 7}`, keeping any other settings already in the file.
+
+## 10. Daily cap
 
 Explain that ApplyPilot makes at most 15 tailored packages and 15 live
 submissions per day (`llm.daily_cap` in settings.yaml), counted by their local
@@ -120,7 +128,7 @@ calendar day, so it stays within a Claude plan's usage limits, and that if
 Claude reports the usage limit, ApplyPilot stops and prints when it resets.
 Recommend keeping 15.
 
-## 10. First run and one dry run
+## 11. First run and one dry run
 
 1. Run `applypilot run discover enrich score` and summarize what was found and
    scored (`applypilot status`).

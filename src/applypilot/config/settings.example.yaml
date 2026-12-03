@@ -1,6 +1,11 @@
 # ApplyPilot settings. Copy to ~/.applypilot/settings.yaml and edit.
 # Every key is optional; anything you leave out keeps the default shown here.
 
+scoring:
+  # Lowest fit score (1-10) that gets a tailored package and that apply picks
+  # up. Raise it to be pickier. --min-score overrides it for one run.
+  min_score: 7
+
 resume:
   # Title printed under your name on every tailored resume.
   #   posting: the posting's own title, with emoji and punctuation removed

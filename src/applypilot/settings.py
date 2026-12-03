@@ -17,6 +17,10 @@ log = logging.getLogger(__name__)
 SETTINGS_FILE_NAME = "settings.yaml"
 
 DEFAULT_SETTINGS: dict[str, Any] = {
+    "scoring": {
+        # Lowest fit score that is tailored and applied to (--min-score overrides).
+        "min_score": 7,
+    },
     "resume": {
         # "posting": header title = the posting's title, cleaned of emoji and
         #            punctuation. "profile": a fixed title from profile.json
@@ -101,3 +105,16 @@ def get(dotted: str, default: Any = None) -> Any:
             return default
         node = node[part]
     return node
+
+
+def min_score() -> int:
+    """The tailor / apply score threshold (settings scoring.min_score)."""
+    default = DEFAULT_SETTINGS["scoring"]["min_score"]
+    value = (load_settings().get("scoring") or {}).get("min_score")
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        if value is not None:
+            log.warning("scoring.min_score %r is not a number; using %d", value, default)
+        return default
+    return min(10, max(1, value))

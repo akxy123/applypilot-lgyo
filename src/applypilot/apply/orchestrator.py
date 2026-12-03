@@ -76,6 +76,7 @@ from applypilot.database import (
     get_connection,
     transition_state,
 )
+from applypilot.settings import min_score as configured_min_score
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +170,7 @@ def worker_loop(worker_id: int = 0, limit: int = 1,
     """
     from applypilot.apply.launcher import _start_worker_listener, _stop_worker_listener
     if min_score is None:
-        min_score = config.DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = config.DEFAULTS["max_job_age_days"]
 

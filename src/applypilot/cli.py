@@ -84,9 +84,9 @@ def run(
             "Defaults to 'all' if omitted."
         ),
     ),
-    min_score: int = typer.Option(
-        config.DEFAULTS["min_score"], "--min-score",
-        help=f"Minimum fit score for tailor/cover stages (default: {config.DEFAULTS['min_score']}).",
+    min_score: int | None = typer.Option(
+        None, "--min-score",
+        help="Minimum fit score for tailor/cover stages (default: settings scoring.min_score, 7).",
     ),
     max_age_days: int = typer.Option(
         config.DEFAULTS["max_job_age_days"], "--max-age-days",
@@ -182,9 +182,9 @@ def run(
 def apply(
     limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Max applications to submit."),
     workers: int = typer.Option(5, "--workers", "-w", help="Number of parallel browser workers."),
-    min_score: int = typer.Option(
-        config.DEFAULTS["min_score"], "--min-score",
-        help=f"Minimum fit score for job selection (default: {config.DEFAULTS['min_score']}).",
+    min_score: int | None = typer.Option(
+        None, "--min-score",
+        help="Minimum fit score for job selection (default: settings scoring.min_score, 7).",
     ),
     max_age_days: int = typer.Option(
         config.DEFAULTS["max_job_age_days"], "--max-age-days",

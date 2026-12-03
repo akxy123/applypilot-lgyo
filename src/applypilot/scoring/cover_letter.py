@@ -22,6 +22,7 @@ from applypilot.scoring.validator import (
     sanitize_text,
     validate_cover_letter,
 )
+from applypilot.settings import min_score as configured_min_score
 
 log = logging.getLogger(__name__)
 
@@ -388,7 +389,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     from applypilot.config import DEFAULTS
     from applypilot.database import get_jobs_by_stage
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
 
     profile = load_profile()
     resume_text = RESUME_PATH.read_text(encoding="utf-8")
