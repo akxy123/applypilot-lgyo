@@ -436,6 +436,24 @@ def ensure_columns(conn: sqlite3.Connection | None = None) -> list[str]:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jst_at ON job_state_transitions(at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state)")
 
+    # Token usage per Claude Code call, by stage (added with the claude-code provider).
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS llm_usage (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts                    TEXT NOT NULL,
+            stage                 TEXT NOT NULL,
+            model                 TEXT NOT NULL,
+            input_tokens          INTEGER DEFAULT 0,
+            output_tokens         INTEGER DEFAULT 0,
+            cache_read_tokens     INTEGER DEFAULT 0,
+            cache_creation_tokens INTEGER DEFAULT 0,
+            cost_usd              REAL DEFAULT 0,
+            duration_ms           INTEGER,
+            is_error              INTEGER DEFAULT 0
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage(ts)")
+
     if changed:
         commit_with_retry(conn)
 

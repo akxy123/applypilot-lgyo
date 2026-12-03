@@ -50,7 +50,7 @@ def test_unknown_company_prompt_says_your_team_and_isolated(monkeypatch):
             calls.append(messages)
             return GOOD_BODY
 
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: Stub())
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: Stub())
     job_a = {"url": "https://www.indeed.com/viewjob?jk=a", "title": "Account Executive",
              "site": "indeed", "company": None, "full_description": "Sell analytics software."}
     job_b = {"url": "https://jobs.lever.co/globex/1", "title": "Account Executive",

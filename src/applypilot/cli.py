@@ -195,7 +195,10 @@ def apply(
         ),
     ),
     max_score: Optional[int] = typer.Option(None, "--max-score", help="Maximum fit score for job selection (useful for testing on lower-score jobs)."),
-    model: str = typer.Option("sonnet", "--model", "-m", help="Claude model name (sonnet | haiku | opus)."),
+    model: str | None = typer.Option(
+        None, "--model", "-m",
+        help="Claude model for apply (sonnet | haiku | opus). Default: settings llm.models.apply (sonnet).",
+    ),
     continuous: bool = typer.Option(False, "--continuous", "-c", help="Run forever, polling for new jobs."),
     live: bool = typer.Option(
         False, "--live",
@@ -283,6 +286,10 @@ def apply(
         return
 
     # --- Full apply mode ---
+
+    if model is None:
+        from applypilot.claude_code import model_for
+        model = model_for("apply")
 
     # Validate --doc-format
     from applypilot.scoring.pdf import VALID_DOC_FORMATS as _valid_fmts
@@ -755,7 +762,7 @@ def doctor() -> None:
     if ENV_PATH.exists():
         results.append((".env", ok_mark, str(ENV_PATH)))
     else:
-        results.append((".env", warn_mark, "No .env file; API keys must come from the environment"))
+        results.append((".env", opt_mark, "Not needed: no API keys are used"))
 
     try:
         import jobspy  # noqa: F401
@@ -766,31 +773,40 @@ def doctor() -> None:
                         "pip install --no-deps python-jobspy && pip install pydantic tls-client requests markdownify regex"))
 
     # --- Tier 2: LLM provider (presence only; values are never printed) ---
-    model = os.environ.get("LLM_MODEL") or "built-in default"
-    quality = os.environ.get("LLM_MODEL_QUALITY")
-    model_note = f"{model}" + (f", quality: {quality}" if quality else "")
-    if os.environ.get("GEMINI_API_KEY"):
-        results.append(("LLM API key", ok_mark, f"Gemini ({model_note})"))
-    elif os.environ.get("OPENAI_API_KEY"):
-        results.append(("LLM API key", ok_mark, f"OpenAI ({model_note})"))
-    elif os.environ.get("LLM_URL"):
-        results.append(("LLM API key", ok_mark, f"Local endpoint ({model_note})"))
-    else:
-        results.append(("LLM API key", fail_mark,
-                        "Set GEMINI_API_KEY in ~/.applypilot/.env (run 'applypilot init')"))
+    from applypilot.claude_code import auth_status, auth_vars_present
+    from applypilot.llm import provider as llm_provider
 
-    extra = [name for key, name in (("OPENAI_API_KEY", "OpenAI"), ("DEEPSEEK_API_KEY", "DeepSeek"),
-                                    ("ANTHROPIC_API_KEY", "Anthropic")) if os.environ.get(key)]
-    results.append(("LLM fallbacks", ok_mark if extra else opt_mark,
-                    ", ".join(extra) if extra else "None configured; only the primary provider is used"))
-
-    # --- Tier 3: auto-apply ---
     claude_bin = shutil.which("claude")
     if claude_bin:
         results.append(("Claude Code CLI", ok_mark, claude_bin))
     else:
-        results.append(("Claude Code CLI", fail_mark, "Install from https://claude.ai/code (needed for auto-apply)"))
+        results.append(("Claude Code CLI", fail_mark, "Install from https://claude.ai/code"))
 
+    if llm_provider() == "claude-code":
+        status = auth_status() if claude_bin else {}
+        plan = status.get("subscriptionType") or status.get("planTier")
+        if status.get("loggedIn") and status.get("authMethod") == "claude.ai" and plan:
+            results.append(("Claude plan login", ok_mark,
+                            f"Logged in on a Claude subscription ({plan}); all AI steps use it"))
+        elif status.get("loggedIn"):
+            results.append(("Claude plan login", warn_mark,
+                            (f"Logged in via {status.get('authMethod')}, not a claude.ai subscription; "
+                             "run 'claude auth login'")))
+        else:
+            results.append(("Claude plan login", fail_mark, "Not logged in: run 'claude' once and sign in"))
+    else:
+        results.append(("LLM provider", warn_mark,
+                        f"settings llm.provider = {llm_provider()!r} (API keys; not the default)"))
+
+    leaked = auth_vars_present()
+    if leaked:
+        results.append(("API keys in shell", warn_mark,
+                        (f"{', '.join(leaked)} set; ApplyPilot strips them from every Claude call, "
+                         "but unset them so other tools don't bill an API account")))
+    else:
+        results.append(("API keys in shell", ok_mark, "None set"))
+
+    # --- Tier 3: auto-apply ---
     try:
         results.append(("Chrome/Chromium", ok_mark, get_chrome_path()))
     except FileNotFoundError:
@@ -826,7 +842,7 @@ def doctor() -> None:
         else:
             console.print(f"  [dim]Tier {t} {TIER_LABELS[t]}: locked ({cmds})[/dim]")
     if tier == 1:
-        console.print("[dim]  Tier 2 needs an LLM API key. Tier 3 also needs Claude Code CLI + Chrome.[/dim]")
+        console.print("[dim]  Tier 2 needs Claude Code CLI (logged in). Tier 3 also needs Chrome.[/dim]")
     elif tier == 2:
         console.print("[dim]  Tier 3 needs Claude Code CLI + Chrome (and Node.js for Playwright).[/dim]")
     console.print()

@@ -307,7 +307,7 @@ def score_job(resume_text: str, job: dict, profile: dict | None = None) -> dict:
             {"role": "user", "content": f"RESUME:\n{resume_text}\n\n---\n\nJOB POSTING:\n{job_text}"},
         ]
 
-        client = get_client()
+        client = get_client(stage="score")
         response = client.chat(messages, max_tokens=8192, temperature=0.2)
         return _parse_score_response(response)
     except Exception as e:

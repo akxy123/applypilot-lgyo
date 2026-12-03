@@ -414,7 +414,7 @@ def judge_tailored_resume(
         )},
     ]
 
-    client = get_client()  # judge uses fast model (binary evaluation)
+    client = get_client(stage="review")  # judge = review step
     response = client.chat(messages, max_tokens=4096, temperature=0.1)
 
     passed = "VERDICT: PASS" in response.upper()
@@ -466,7 +466,7 @@ def tailor_resume(
     report: dict = {"attempts": 0, "validator": None, "judge": None, "status": "pending"}
     avoid_notes: list[str] = []
     tailored = ""
-    client = get_client(quality=True)
+    client = get_client(quality=True, stage="tailor")
     tailor_prompt_base = _build_tailor_prompt(profile)
     allowed, _source = load_allowlist(profile)
     if not allowed:

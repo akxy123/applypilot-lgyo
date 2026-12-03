@@ -36,3 +36,27 @@ apply:
   #            resume_file defaults to ~/.applypilot/resume.pdf.
   resume_upload: generated
   resume_file: ""
+
+llm:
+  # Every AI step (enrichment fallback, scoring, tailoring, cover letters,
+  # the review step, email tracking, apply) runs through the Claude Code CLI
+  # on your own Claude subscription. No API keys are needed or used.
+  provider: claude-code
+  # Model per stage: haiku | sonnet | opus.
+  models:
+    enrich: sonnet
+    score: sonnet
+    tailor: sonnet
+    cover: sonnet
+    review: sonnet
+    track: sonnet
+    apply: sonnet
+  # Jobs scored per Claude call (each tagged with its job ID).
+  score_batch_size: 8
+  timeout_seconds: 600
+  # When Claude reports your usage limit: stop the run (and print when it
+  # resets), or wait for the reset and continue. Never falls back elsewhere.
+  on_usage_limit: stop
+  # Max tailored packages per calendar day (your local time zone), and
+  # separately max live submissions per day. 15 is recommended.
+  daily_cap: 15

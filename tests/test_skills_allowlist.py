@@ -60,7 +60,7 @@ def test_tailor_resume_drops_and_logs_unlisted_skills(app_dir, monkeypatch, capl
         def chat(self, messages, **kw):
             return model_json
 
-    monkeypatch.setattr(tailor, "get_client", lambda quality=False: Stub())
+    monkeypatch.setattr(tailor, "get_client", lambda quality=False, **_kw: Stub())
     job = {"url": "https://example.com/1", "title": "Account Executive", "site": "lever",
            "company": "Globex", "full_description": "Needs Gong and AWS."}
     with caplog.at_level(logging.INFO, logger="applypilot.scoring.tailor"):
@@ -97,7 +97,7 @@ def test_cover_letter_prompt_uses_allowlist(app_dir):
 def test_no_allowlist_stops_before_any_model_call(app_dir, monkeypatch):
     from applypilot.scoring import tailor
 
-    def boom(quality=False):
+    def boom(quality=False, **_kw):
         class C:
             def chat(self, *a, **k):
                 raise AssertionError("model called without an allowlist")

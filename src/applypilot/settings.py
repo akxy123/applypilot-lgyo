@@ -33,6 +33,23 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "seniority_include": [],
         "seniority_exclude": ["intern", "director", "vp", "vice president", "head of", "chief"],
     },
+    "llm": {
+        # "claude-code": every LLM step runs `claude -p` on the user's Claude
+        # subscription (no API keys). Any other value selects the legacy
+        # API-key providers, which are disabled unless chosen explicitly.
+        "provider": "claude-code",
+        # Model per stage: haiku | sonnet | opus.
+        "models": {"enrich": "sonnet", "score": "sonnet", "tailor": "sonnet",
+                   "cover": "sonnet", "review": "sonnet", "track": "sonnet",
+                   "apply": "sonnet"},
+        "score_batch_size": 8,
+        "timeout_seconds": 600,
+        # On a usage-limit response: "stop" the run, or "wait" for the reset.
+        "on_usage_limit": "stop",
+        # Max tailored packages per local calendar day, and separately max
+        # live submissions per day.
+        "daily_cap": 15,
+    },
     "apply": {
         # "generated": upload the tailored resume. "file": upload resume_file
         # (default ~/.applypilot/resume.pdf) for every application instead.

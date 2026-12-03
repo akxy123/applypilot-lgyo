@@ -175,7 +175,7 @@ def generate_cover_letter(
     avoid_notes: list[str] = []
     letter = ""
     validation: dict = {"passed": False, "errors": ["no attempts"], "warnings": []}
-    client = get_client(quality=True)
+    client = get_client(quality=True, stage="cover")
     cl_prompt_base = _build_cover_letter_prompt(profile)
 
     for attempt in range(max_retries + 1):

@@ -8,7 +8,6 @@ result, and updates the database. Supports parallel workers via --workers.
 import atexit
 import json
 import logging
-import os
 import platform
 import queue
 import re
@@ -34,6 +33,7 @@ from applypilot.database import (
     transition_state,
 )
 from applypilot.apply import prompt as prompt_mod
+from applypilot.claude_code import claude_subprocess_env
 from applypilot.apply.chrome import (  # noqa: F401  (re-exports)
     launch_chrome, cleanup_worker, kill_all_chrome,
     detect_ats, save_ats_session, clear_ats_session,
@@ -202,10 +202,8 @@ def _run_mini_task(worker_id: int, cdp_port: int, instructions: str) -> subproce
 
     mcp_config_path = config.APP_DIR / f".mcp-apply-{worker_id}.json"
 
-    env = os.environ.copy()
-    env.pop("ANTHROPIC_API_KEY", None)
-    env.pop("CLAUDECODE", None)
-    env.pop("CLAUDE_CODE_ENTRYPOINT", None)
+    # Subscription billing only: strip every API/cloud auth variable.
+    env = claude_subprocess_env()
 
     proc = subprocess.Popen(
         [
@@ -2123,15 +2121,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         "--verbose", "-",
     ]
 
-    env = os.environ.copy()
-    env.pop("CLAUDECODE", None)
-    env.pop("CLAUDE_CODE_ENTRYPOINT", None)
-    # Remove ANTHROPIC_API_KEY so the subprocess uses the user's Max plan
-    # login instead of API billing. The key is loaded by config.load_env()
-    # for the Gemini/OpenAI LLM fallback chain but must NOT leak into the
-    # Claude Code subprocess — it would override interactive auth and hit
-    # "credit balance is too low" on an unfunded API account.
-    env.pop("ANTHROPIC_API_KEY", None)
+    # Subscription billing only: strip ANTHROPIC_API_KEY and every other
+    # variable that would switch Claude Code to API or cloud billing.
+    env = claude_subprocess_env()
 
     # worker_dir was wiped+recreated above, before build_prompt populated it.
     worker_dir = config.APPLY_WORKER_DIR / f"worker-{worker_id}"

@@ -130,7 +130,7 @@ def _extract_job(text: str) -> dict | None:
 
     prompt = _EXTRACT_PROMPT.format(text=text_trimmed)
     try:
-        client = get_client()
+        client = get_client(stage="enrich")
         raw = client.ask(prompt, temperature=0.0, max_tokens=512)
 
         # Strip markdown fences if present

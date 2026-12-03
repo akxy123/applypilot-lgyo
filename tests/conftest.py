@@ -132,3 +132,19 @@ def seed_job():
         return row
 
     return _seed
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude_calls(monkeypatch):
+    """Tests must never spend the user's Claude usage: a real `claude -p`
+    call from the claude-code provider fails the test. Tests of the provider
+    monkeypatch claude_code._run_claude themselves."""
+    try:
+        from applypilot import claude_code
+    except ImportError:
+        return
+
+    def _blocked(*args, **kwargs):
+        raise AssertionError("A test tried to run the real Claude Code CLI")
+
+    monkeypatch.setattr(claude_code, "_run_claude", _blocked)

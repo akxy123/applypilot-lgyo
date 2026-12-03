@@ -648,13 +648,33 @@ _instance: LLMClient | None = None
 _quality_instance: LLMClient | None = None
 
 
-def get_client(quality: bool = False) -> LLMClient:
-    """Return (or create) the module-level LLMClient singleton.
+def provider() -> str:
+    """The configured LLM provider: "claude-code" (default) or "api"."""
+    from applypilot import settings
+    return str((settings.load_settings().get("llm") or {}).get("provider") or "claude-code").lower()
+
+
+def get_client(quality: bool = False, stage: str | None = None):
+    """Return the client for an LLM step.
+
+    With the default provider ("claude-code") this is a ClaudeCodeClient for
+    ``stage`` that runs `claude -p` on the user's subscription; there is no
+    fallback to any API provider. The legacy API-key providers below are
+    used only when settings llm.provider is set to something else.
 
     Args:
-        quality: If True, return a client configured with LLM_MODEL_QUALITY
-                 for critical steps like resume tailoring and cover letters.
+        quality: Legacy hint (tailoring/cover letters) for the API providers;
+                 picks the "tailor" stage when ``stage`` is not given.
+        stage: enrich | score | tailor | cover | review | track.
     """
+    if provider() == "claude-code":
+        from applypilot.claude_code import ClaudeCodeClient
+        return ClaudeCodeClient(stage or ("tailor" if quality else "score"))
+    return _get_api_client(quality)
+
+
+def _get_api_client(quality: bool = False) -> LLMClient:
+    """Legacy API-key providers (Gemini / OpenAI / DeepSeek / Anthropic API)."""
     global _instance, _quality_instance
 
     if quality and os.environ.get("LLM_MODEL_QUALITY"):

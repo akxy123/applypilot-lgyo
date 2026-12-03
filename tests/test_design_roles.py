@@ -76,7 +76,7 @@ def test_cover_letter_cites_case_study(app_dir, monkeypatch):
             seen.append(messages[1]["content"])
             return "Dear Hiring Manager,\n\nNo case study here.\n\nJordan Sample"
 
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: Stub())
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: Stub())
     job = {"url": "u", "title": "Product Designer", "company": "Globex",
            "full_description": "Mobile checkout for ecommerce."}
     _letter, validation = cl.generate_cover_letter("RESUME", job, PROFILE, max_retries=0)

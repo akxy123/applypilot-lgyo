@@ -232,16 +232,16 @@ def get_tier() -> int:
     """Detect the current tier based on available dependencies.
 
     Tier 1 (Discovery):            Python + pip
-    Tier 2 (AI Scoring & Tailoring): + LLM API key
+    Tier 2 (AI Scoring & Tailoring): + an LLM: Claude Code CLI (default
+                                     provider) or, with llm.provider set to
+                                     an API provider, an API key
     Tier 3 (Full Auto-Apply):       + Claude Code CLI + Chrome
     """
     load_env()
 
-    has_llm = any(os.environ.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL"))
-    if not has_llm:
-        return 1
-
     has_claude = shutil.which("claude") is not None
+    if not _has_llm(has_claude):
+        return 1
     try:
         get_chrome_path()
         has_chrome = True
@@ -252,6 +252,17 @@ def get_tier() -> int:
         return 3
 
     return 2
+
+
+def _uses_claude_code() -> bool:
+    from applypilot import settings
+    return str((settings.load_settings().get("llm") or {}).get("provider") or "claude-code").lower() == "claude-code"
+
+
+def _has_llm(has_claude: bool | None = None) -> bool:
+    if _uses_claude_code():
+        return shutil.which("claude") is not None if has_claude is None else has_claude
+    return any(os.environ.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL"))
 
 
 def check_tier(required: int, feature: str) -> None:
@@ -269,10 +280,10 @@ def check_tier(required: int, feature: str) -> None:
     _console = Console(stderr=True)
 
     missing: list[str] = []
-    if required >= 2 and not any(os.environ.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL")):
-        missing.append("LLM API key — run [bold]applypilot init[/bold] or set GEMINI_API_KEY")
+    if required >= 2 and not _has_llm():
+        missing.append("Claude Code CLI — install from [bold]https://claude.ai/code[/bold] and log in")
     if required >= 3:
-        if not shutil.which("claude"):
+        if not shutil.which("claude") and not _uses_claude_code():
             missing.append("Claude Code CLI — install from [bold]https://claude.ai/code[/bold]")
         try:
             get_chrome_path()

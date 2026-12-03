@@ -64,7 +64,7 @@ def test_tailor_rejects_inflated_years(tmp_path, monkeypatch):
             Stub.calls += 1
             return json.dumps(payload)
 
-    monkeypatch.setattr(tailor, "get_client", lambda quality=False: Stub())
+    monkeypatch.setattr(tailor, "get_client", lambda quality=False, **_kw: Stub())
     job = {"url": "https://example.com/1", "title": "Account Executive", "site": "lever",
            "company": "Globex", "full_description": "5+ years required."}
     _text, report = tailor.tailor_resume(MASTER, job, dict(PROFILE, personal={"full_name": "Jordan Sample"}))
@@ -83,7 +83,7 @@ def test_cover_letter_rejects_added_degree(monkeypatch):
         def chat(self, messages, **kw):
             return body
 
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: Stub())
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: Stub())
     job = {"url": "https://example.com/1", "title": "Account Executive", "company": "Globex",
            "full_description": "Sell."}
     _letter, validation = cl.generate_cover_letter(MASTER, job, dict(PROFILE, personal={"full_name": "Jordan Sample"}),
