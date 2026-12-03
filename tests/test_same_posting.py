@@ -67,3 +67,15 @@ def test_the_agent_is_told():
 
     from applypilot.apply import prompt
     assert "{posting_rules}" in inspect.getsource(prompt.build_prompt)
+
+
+def test_a_missing_browser_does_not_give_up_on_the_posting(seed_job):
+    conn, job = seeded(seed_job)
+
+    def no_browser(url):
+        raise posting.FetchUnavailable("no browser")
+
+    assert posting.ensure_full_descriptions(conn, [job], fetch=no_browser) == []
+    row = conn.execute("SELECT red_flag_rule, description_fetch_failed_at FROM jobs WHERE url=?",
+                       (job["url"],)).fetchone()
+    assert tuple(row) == (None, None)

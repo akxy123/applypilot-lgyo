@@ -26,6 +26,10 @@ def _config() -> dict:
     return settings.load_settings().get("scoring") or {}
 
 
+class FetchUnavailable(RuntimeError):
+    """The browser itself would not start: says nothing about any posting."""
+
+
 def is_aggregator(url: str | None) -> bool:
     host = (urlsplit(url or "").hostname or "").lower()
     return any(host == h or host.endswith("." + h) or (h.endswith(".") and h in host)
@@ -78,19 +82,22 @@ def browser_fetch(url: str) -> dict:
     from playwright.sync_api import sync_playwright
 
     from applypilot.enrichment.detail import scrape_detail_page
-    try:
-        with sync_playwright() as p:
+    with sync_playwright() as p:
+        try:
             browser = p.chromium.launch(headless=True, chromium_sandbox=True)
-            try:
-                page = browser.new_page()
-                result = scrape_detail_page(page, url)
-                result["final_url"], result["title"] = page.url, page.title()
-                return result
-            finally:
-                browser.close()
-    except Exception as exc:  # noqa: BLE001 - a page that cannot be read means "not fetched"
-        log.warning("Could not read %s: %s", url[:80], exc)
-        return {}
+        except Exception as exc:
+            raise FetchUnavailable(f"the reading browser did not start (run `playwright install chromium`): "
+                                   f"{str(exc).splitlines()[0]}") from exc
+        try:
+            page = browser.new_page()
+            result = scrape_detail_page(page, url)
+            result["final_url"], result["title"] = page.url, page.title()
+            return result
+        except Exception as exc:  # noqa: BLE001 - a page that cannot be read means "not fetched"
+            log.warning("Could not read %s: %s", url[:80], exc)
+            return {}
+        finally:
+            browser.close()
 
 
 def ensure_full_descriptions(conn, jobs: list[dict], fetch: Callable[[str], dict] | None = None) -> list[dict]:
@@ -107,7 +114,11 @@ def ensure_full_descriptions(conn, jobs: list[dict], fetch: Callable[[str], dict
             continue
         if job.get("description_fetch_failed_at"):
             continue
-        found = employer_description(job, fetch or browser_fetch)
+        try:
+            found = employer_description(job, fetch or browser_fetch)
+        except FetchUnavailable as exc:
+            log.error("Not scored, will try again next run: %s", exc)
+            continue
         if found:
             text, url = found
             conn.execute("UPDATE jobs SET full_description = ?, application_url = ?, description_source = 'employer' "
