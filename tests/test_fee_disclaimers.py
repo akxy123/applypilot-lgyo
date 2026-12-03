@@ -19,6 +19,10 @@ def _verdict(description):
     "We won’t ask you to purchase equipment at any stage.",
     "There is no training fee.",
     "You do not need to buy a starter kit.",
+    "*No recruitment agency working with Acme & Globex will ask candidates to pay a fee at any time.*",
+    "It is against company policy for candidates to pay a fee.",
+    ("Beware of job fraudsters! We use company email only. We do not interview by text, "
+     "or ask for bank details, or to purchase equipment through us."),
 ])
 def test_disclaimers_and_negations_are_not_fees(text):
     verdict = _verdict(text)
@@ -31,6 +35,7 @@ def test_disclaimers_and_negations_are_not_fees(text):
     "No experience needed, just a one-time registration fee.",
     "This is not a scam: you pay a training fee once.",
     "Beware of scams.\nAll new agents pay an enrollment fee.",
+    "Beware of scams.\n\nWe do not provide a laptop; you must purchase equipment.",
 ])
 def test_real_fees_are_still_skipped(text):
     verdict = _verdict(text)

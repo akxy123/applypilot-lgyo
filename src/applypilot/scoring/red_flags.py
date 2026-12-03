@@ -118,6 +118,8 @@ _DISCLAIMER = re.compile(
     r"\b(?:will|would|do|does|can|shall)\s*(?:not|never)\s+(?:ever\s+)?(?:ask|require|request|charge)|"
     r"\b(?:won't|don't|doesn't|wouldn't)\s+(?:ever\s+)?(?:ask|require|request|charge)|"
     r"\bnever\s+(?:ever\s+)?(?:ask|require|request|charge)|"
+    r"\bno\b[^.!?\n]{0,80}\bwill\s+(?:ever\s+)?(?:ask|require|request|charge)|"
+    r"\bagainst\b[^.!?\n]{0,60}\bpolicy\b|"
     r"\bbeware\b|\bphishing\b|(?<!not a )(?<!no )\bscam(?:s|mers?)?\b|\bfraudulent\b|\bimpersonat",
     re.IGNORECASE,
 )
@@ -132,11 +134,23 @@ _NEGATED_BEFORE = re.compile(
 _NEGATABLE_RULES = ("applicant_fees",)
 
 
+_NEGATION = re.compile(r"\b(?:no|not|never)\b|n't\b", re.IGNORECASE)
+
+
+def _sentences(text: str):
+    """(sentence, its paragraph holds an anti-fraud warning) pairs."""
+    for paragraph in re.split(r"\n\s*\n", text):
+        warned = bool(_DISCLAIMER.search(paragraph))
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", paragraph):
+            yield sentence, warned
+
+
 def _first_asserted_match(patterns, text: str) -> str | None:
     """Like _first_match, but only for statements the posting actually asserts."""
     text = (text or "").replace("’", "'").replace("\\", "")
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
-        if _DISCLAIMER.search(sentence):
+    for sentence, warned in _sentences(text):
+        # Inside a fraud warning, "we do not ..." lists what the scammers do.
+        if _DISCLAIMER.search(sentence) or (warned and _NEGATION.search(sentence)):
             continue
         for pat in patterns or []:
             try:
