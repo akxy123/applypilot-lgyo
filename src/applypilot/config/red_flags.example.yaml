@@ -67,9 +67,11 @@ skip:
       - '\bunpaid (role|position|internship|opportunity)\b'
       - '\bno salary\b'
   pay_floor:
-    # Skip postings whose highest stated pay is below this annual amount
-    # (hourly pay is annualized at 2,080 hours). 0 turns the rule off.
-    # Postings that state no pay are not skipped by this rule.
+    # Skip postings whose BASE pay is below this annual amount (hourly pay is
+    # annualized at 2,080 hours). When a posting states base and OTE /
+    # commission / bonus separately, the base is compared, never the top of
+    # the OTE range. 0 turns the rule off. Postings that state no base or
+    # plain pay are not skipped by this rule.
     enabled: true
     annual_minimum: 0
   excluded_titles:

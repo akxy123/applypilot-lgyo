@@ -152,3 +152,29 @@ def test_skipped_postings_are_not_pending_scoring(tmp_db, seed_job):
     seed_job(conn, url_suffix="s", fit_score=None, red_flag_action="skip", red_flag_rule="contract")
     seed_job(conn, url_suffix="p", fit_score=None)
     assert get_stats(conn)["unscored"] == 1
+
+
+@pytest.mark.parametrize(("text", "base", "top"), [
+    ("Base salary $45,000 - $50,000 per year, OTE $90,000 - $120,000.", 50000, 120000),
+    ("$50K base + commission ($100K OTE)", 50000, 100000),
+    ("OTE: $120,000. Base: $55,000.", 55000, 120000),
+    ("Salary $65,000 - $80,000 a year.", 80000, 80000),
+    ("Earn up to $150,000 per year in commission!", None, 150000),
+    ("Pay: $18 - $20 per hour.", 41600, 41600),
+])
+def test_base_pay_is_separated_from_ote(text, base, top):
+    job = {"full_description": text}
+    assert rf.base_annual_pay(job) == base
+    assert rf.max_annual_pay(job) == top
+
+
+def test_pay_floor_compares_base_not_ote(tmp_path, rules):
+    """Acme Analytics pays $50K base with $120K OTE: a $55K floor must skip it,
+    although the top of the OTE range is far above the floor."""
+    (tmp_path / "red_flags.yaml").write_text("skip:\n  pay_floor: {annual_minimum: 55000}\n",
+                                             encoding="utf-8")
+    r = rf.load_rules()
+    low_base = job(desc="Base salary $45,000 - $50,000 per year, OTE $90,000 - $120,000.")
+    assert verdict(low_base, r)[:2] == ("skip", "pay_floor")
+    ok_base = job(desc="Base salary $60,000 per year, OTE $96,000.")
+    assert verdict(ok_base, r) is None

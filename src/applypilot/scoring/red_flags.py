@@ -115,15 +115,27 @@ def _desc_fingerprint(job: dict) -> str | None:
 _MONEY = re.compile(
     r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?"
     r"(?:\s*(?:-|–|to)\s*\$?\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?)?"
-    r"(?P<unit>[^.\n]{0,25})",
+    r"(?P<unit>[^.\n$,;(]{0,25})",
     re.IGNORECASE,
 )
 
 
-def max_annual_pay(job: dict) -> float | None:
-    """Highest pay the posting states, annualized; None if none is stated."""
+_BASE_WORDS = re.compile(r"\bbase\b|base salary|base pay|base wage|\bsalary\b", re.IGNORECASE)
+_VARIABLE_WORDS = re.compile(
+    r"\bote\b|on[- ]target|total (?:compensation|comp|earnings)|commission|\bbonus|uncapped|"
+    r"earning potential|first[- ]year earnings|\bearn up to\b|\bup to\b",
+    re.IGNORECASE,
+)
+
+
+def _pay_amounts(job: dict) -> list[tuple[float, str]]:
+    """Every annualized pay figure with its kind: "base", "variable" or "unlabeled".
+
+    The kind comes from the words right around the figure: "base" / "salary"
+    vs "OTE", "on-target", "commission", "bonus", "up to" and similar.
+    """
     text = "\n".join(str(job.get(k) or "") for k in ("salary", "full_description", "description"))
-    best: float | None = None
+    out: list[tuple[float, str]] = []
     for m in _MONEY.finditer(text):
         unit = (m.group("unit") or "").lower()
         lo = float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1)
@@ -137,8 +149,43 @@ def max_annual_pay(job: dict) -> float | None:
             continue  # "$50 gift card", "$5 per lead": not a wage
         if amount < 10000 and not re.search(r"hour|/hr|hourly|month", unit):
             continue  # bonuses, fees and other small amounts
-        best = amount if best is None else max(best, amount)
-    return best
+        # Words just before the figure, up to the previous figure or sentence
+        # break, plus the unit text right after it.
+        before = re.split(r"[.;\n]|\$", text[max(0, m.start() - 45):m.start()])[-1]
+        # Words right after the figure ("$50K base", "$100K OTE") win over
+        # words before it ("Base salary $45,000", "OTE $90,000").
+        if _BASE_WORDS.search(unit):
+            kind = "base"
+        elif _VARIABLE_WORDS.search(unit) or _VARIABLE_WORDS.search(before):
+            kind = "variable"
+        elif _BASE_WORDS.search(before):
+            kind = "base"
+        else:
+            kind = "unlabeled"
+        out.append((amount, kind))
+    return out
+
+
+def max_annual_pay(job: dict) -> float | None:
+    """Highest pay the posting states, annualized; None if none is stated."""
+    amounts = [a for a, _ in _pay_amounts(job)]
+    return max(amounts) if amounts else None
+
+
+def base_annual_pay(job: dict) -> float | None:
+    """The pay a salary floor is compared against.
+
+    When the posting states base pay separately from OTE / commission /
+    bonus, this is the highest BASE figure (not the top of the OTE range).
+    Otherwise it is the highest figure that is not variable pay. None when
+    the posting states no base or plain pay at all.
+    """
+    amounts = _pay_amounts(job)
+    base = [a for a, kind in amounts if kind == "base"]
+    if base:
+        return max(base)
+    plain = [a for a, kind in amounts if kind == "unlabeled"]
+    return max(plain) if plain else None
 
 
 def _required_years(job: dict) -> float | None:
@@ -198,9 +245,9 @@ def evaluate(job: dict, rules: dict, *, profile: dict | None = None,
     if (r := on(skip, "pay_floor")) is not None:
         floor = float(r.get("annual_minimum") or 0)
         if floor > 0:
-            pay = max_annual_pay(job)
+            pay = base_annual_pay(job)
             if pay is not None and pay < floor:
-                return SKIP, "pay_floor", f"highest stated pay ~{pay:,.0f}/yr is below {floor:,.0f}"
+                return SKIP, "pay_floor", f"base pay ~{pay:,.0f}/yr is below the {floor:,.0f} floor"
 
     # Design roles outside the configured seniority (design support only).
     from applypilot.scoring.design_roles import seniority_skip_reason
