@@ -21,6 +21,17 @@ flips a single assertion rather than the entire test file.
 
 from __future__ import annotations
 
+import pytest
+
+
+@pytest.fixture
+def seed_job(seed_job):
+    """Jobs seeded here are apply candidates: resume + cover letter, ready_to_apply."""
+    def _seed(conn, **kw):
+        kw.setdefault("state", "ready_to_apply")
+        return seed_job(conn, **kw)
+    return _seed
+
 
 def _setup_apply_env(monkeypatch) -> None:
     """Quiet the company-cap loader and avoid touching the user's profile."""

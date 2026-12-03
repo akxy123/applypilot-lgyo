@@ -84,9 +84,9 @@ def run(
             "Defaults to 'all' if omitted."
         ),
     ),
-    min_score: int = typer.Option(
-        config.DEFAULTS["min_score"], "--min-score",
-        help=f"Minimum fit score for tailor/cover stages (default: {config.DEFAULTS['min_score']}).",
+    min_score: int | None = typer.Option(
+        None, "--min-score",
+        help="Minimum fit score for tailor/cover stages (default: settings scoring.min_score, 7).",
     ),
     max_age_days: int = typer.Option(
         config.DEFAULTS["max_job_age_days"], "--max-age-days",
@@ -182,9 +182,9 @@ def run(
 def apply(
     limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Max applications to submit."),
     workers: int = typer.Option(5, "--workers", "-w", help="Number of parallel browser workers."),
-    min_score: int = typer.Option(
-        config.DEFAULTS["min_score"], "--min-score",
-        help=f"Minimum fit score for job selection (default: {config.DEFAULTS['min_score']}).",
+    min_score: int | None = typer.Option(
+        None, "--min-score",
+        help="Minimum fit score for job selection (default: settings scoring.min_score, 7).",
     ),
     max_age_days: int = typer.Option(
         config.DEFAULTS["max_job_age_days"], "--max-age-days",
@@ -195,9 +195,19 @@ def apply(
         ),
     ),
     max_score: Optional[int] = typer.Option(None, "--max-score", help="Maximum fit score for job selection (useful for testing on lower-score jobs)."),
-    model: str = typer.Option("sonnet", "--model", "-m", help="Claude model name (sonnet | haiku | opus)."),
+    model: str | None = typer.Option(
+        None, "--model", "-m",
+        help="Claude model for apply (sonnet | haiku | opus). Default: settings llm.models.apply (sonnet).",
+    ),
     continuous: bool = typer.Option(False, "--continuous", "-c", help="Run forever, polling for new jobs."),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Preview actions without submitting."),
+    live: bool = typer.Option(
+        False, "--live",
+        help="Really submit applications. Without --live, apply is a dry run: "
+             "forms are filled but nothing is submitted.",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Dry run (already the default; accepted for clarity in scripts).",
+    ),
     headless: bool = typer.Option(False, "--headless", help="Run browsers in headless mode."),
     url: Optional[str] = typer.Option(None, "--url", help="Apply to a specific job URL."),
     doc_format: str = typer.Option("docx", "--doc-format", help="Document format for resumes/cover letters: docx (default) or pdf."),
@@ -213,8 +223,13 @@ def apply(
     sessions: bool = typer.Option(False, "--sessions", help="List saved ATS sessions."),
     clear_session: Optional[str] = typer.Option(None, "--clear-session", help="Clear a saved ATS session (e.g., workday)."),
 ) -> None:
-    """Launch auto-apply to submit job applications."""
+    """Launch auto-apply. Dry run by default: pass --live to actually submit."""
     _bootstrap()
+
+    if live and dry_run:
+        console.print("[red]--live and --dry-run contradict each other; pass only one.[/red]")
+        raise typer.Exit(code=2)
+    dry_run = not live
 
     from applypilot.config import check_tier, PROFILE_PATH as _profile_path
     from applypilot.database import get_connection
@@ -271,6 +286,10 @@ def apply(
         return
 
     # --- Full apply mode ---
+
+    if model is None:
+        from applypilot.claude_code import model_for
+        model = model_for("apply")
 
     # Validate --doc-format
     from applypilot.scoring.pdf import VALID_DOC_FORMATS as _valid_fmts
@@ -335,7 +354,10 @@ def apply(
     console.print(f"  Workers:  {workers}")
     console.print(f"  Model:    {model}")
     console.print(f"  Headless: {headless}")
-    console.print(f"  Dry run:  {dry_run}")
+    if dry_run:
+        console.print("  Mode:     [green]DRY RUN[/green] (nothing is submitted; pass --live to submit)")
+    else:
+        console.print("  Mode:     [bold red]LIVE[/bold red] (applications will be submitted)")
     if fresh_sessions:
         console.print("  Sessions: [yellow]refreshing from real Chrome profile[/yellow]")
     if url:
@@ -357,6 +379,47 @@ def apply(
         no_hitl=no_hitl,
         no_focus=no_focus,
     )
+
+
+def _print_daily_usage() -> None:
+    """Today's caps, Claude token usage by stage, and any usage-limit stop."""
+    from applypilot import daily_cap
+    from applypilot.claude_code import current_usage_limit, format_reset
+    from applypilot.database import get_connection
+
+    conn = get_connection()
+    cap = daily_cap.cap()
+    table = Table(title="\nToday (local time)", show_header=True, header_style="bold magenta")
+    table.add_column("Item", style="bold")
+    table.add_column("Used", justify="right")
+    table.add_column("Remaining", justify="right")
+    table.add_row("Tailored packages", f"{daily_cap.packages_today(conn)}/{cap}",
+                  str(daily_cap.packages_remaining(conn)))
+    table.add_row("Live submissions", f"{daily_cap.submissions_today(conn)}/{cap}",
+                  str(daily_cap.submissions_remaining(conn)))
+    start, end = daily_cap.local_day_bounds_utc()
+    for stage, calls, tin, tout in conn.execute(
+        "SELECT stage, COUNT(*), SUM(input_tokens + cache_read_tokens + cache_creation_tokens), "
+        "SUM(output_tokens) FROM llm_usage WHERE ts >= ? AND ts < ? GROUP BY stage ORDER BY stage",
+        (start, end),
+    ).fetchall():
+        table.add_row(f"Claude tokens: {stage}", f"{calls} calls, {tin or 0:,} in / {tout or 0:,} out", "")
+    console.print(table)
+
+    from applypilot import escalation
+    rows = escalation.summary_today(conn)
+    used = escalation.used_today(conn)
+    line = f"Escalations to opus today: {used}/{escalation.daily_cap()}"
+    if rows:
+        line += " (" + ", ".join(f"{stage} {outcome}: {n}" for stage, outcome, n in rows) + ")"
+    console.print(line)
+
+    limit = current_usage_limit()
+    if limit:
+        resets = limit.get("resets_at")
+        from datetime import datetime
+        when = format_reset(datetime.fromisoformat(resets)) if resets else "unknown"
+        console.print(f"[red]Claude usage limit reached; resets {when}.[/red]")
 
 
 @app.command()
@@ -391,6 +454,8 @@ def status() -> None:
         summary.add_row("Needs human review", str(stats["needs_human"]))
 
     console.print(summary)
+
+    _print_daily_usage()
 
     # Score distribution
     if stats["score_distribution"]:
@@ -659,6 +724,39 @@ def track(
 
 
 @app.command()
+def check() -> None:
+    """Run the pre-submit check on every application package and write the report."""
+    _bootstrap()
+
+    from applypilot.config import APP_DIR
+    from applypilot.scoring.presubmit import REPORT_FILE_NAME, run_presubmit
+
+    results = run_presubmit()
+    if not results:
+        console.print("No application packages to check.")
+        return
+    failed = [r for r in results if not r.passed]
+    console.print(f"Pre-submit: [green]{len(results) - len(failed)} passed[/green], "
+                  f"[red]{len(failed)} failed[/red]. Failed packages are never submitted.")
+    for r in failed:
+        console.print(f"  [red]FAIL[/red] {r.title[:60]}")
+        for reason in r.reasons:
+            console.print(f"       - {reason}")
+    console.print(f"Report: {APP_DIR / REPORT_FILE_NAME}")
+
+
+@app.command()
+def review() -> None:
+    """Write review_for_ai.md: every waiting package, to read before applying."""
+    _bootstrap()
+
+    from applypilot.scoring.review_pack import write_review_pack
+
+    path, count = write_review_pack()
+    console.print(f"{count} package(s) written to {path}")
+
+
+@app.command()
 def dashboard() -> None:
     """Generate and open the HTML dashboard in your browser."""
     _bootstrap()
@@ -666,6 +764,142 @@ def dashboard() -> None:
     from applypilot.view import open_dashboard
 
     open_dashboard()
+
+
+@app.command()
+def doctor() -> None:
+    """Check your setup and diagnose missing requirements."""
+    import os
+    import shutil
+
+    from applypilot.config import (
+        ENV_PATH,
+        PROFILE_PATH,
+        RESUME_PATH,
+        RESUME_PDF_PATH,
+        SEARCH_CONFIG_PATH,
+        TIER_COMMANDS,
+        TIER_LABELS,
+        get_chrome_path,
+        get_tier,
+        load_env,
+    )
+
+    # Deliberately no _bootstrap(): doctor must not create dirs or migrate the DB.
+    load_env()
+
+    ok_mark = "[green]OK[/green]"
+    fail_mark = "[red]MISSING[/red]"
+    warn_mark = "[yellow]WARN[/yellow]"
+    opt_mark = "[dim]optional[/dim]"
+
+    results: list[tuple[str, str, str]] = []  # (check, status, note)
+
+    # --- Tier 1: files and discovery ---
+    if PROFILE_PATH.exists():
+        results.append(("profile.json", ok_mark, str(PROFILE_PATH)))
+    else:
+        results.append(("profile.json", fail_mark, "Run 'applypilot init' to create"))
+
+    if RESUME_PATH.exists():
+        results.append(("resume.txt", ok_mark, str(RESUME_PATH)))
+    elif RESUME_PDF_PATH.exists():
+        results.append(("resume.txt", warn_mark, "Only PDF found; plain text is needed for AI stages"))
+    else:
+        results.append(("resume.txt", fail_mark, "Run 'applypilot init' to add your resume"))
+
+    if SEARCH_CONFIG_PATH.exists():
+        results.append(("searches.yaml", ok_mark, str(SEARCH_CONFIG_PATH)))
+    else:
+        results.append(("searches.yaml", warn_mark, "Will use the example config; run 'applypilot init'"))
+
+    if ENV_PATH.exists():
+        results.append((".env", ok_mark, str(ENV_PATH)))
+    else:
+        results.append((".env", opt_mark, "Not needed: no API keys are used"))
+
+    try:
+        import jobspy  # noqa: F401
+
+        results.append(("python-jobspy", ok_mark, "Job board scraping available"))
+    except ImportError:
+        results.append(("python-jobspy", warn_mark,
+                        "pip install --no-deps python-jobspy && pip install beautifulsoup4 curl_cffi markdownify pydantic requests"))
+
+    # --- Tier 2: LLM provider (presence only; values are never printed) ---
+    from applypilot.claude_code import auth_status, auth_vars_present
+    from applypilot.llm import provider as llm_provider
+
+    claude_bin = shutil.which("claude")
+    if claude_bin:
+        results.append(("Claude Code CLI", ok_mark, claude_bin))
+    else:
+        results.append(("Claude Code CLI", fail_mark, "Install from https://claude.ai/code"))
+
+    if llm_provider() == "claude-code":
+        status = auth_status() if claude_bin else {}
+        plan = status.get("subscriptionType") or status.get("planTier")
+        if status.get("loggedIn") and status.get("authMethod") == "claude.ai" and plan:
+            results.append(("Claude plan login", ok_mark,
+                            f"Logged in on a Claude subscription ({plan}); all AI steps use it"))
+        elif status.get("loggedIn"):
+            results.append(("Claude plan login", warn_mark,
+                            (f"Logged in via {status.get('authMethod')}, not a claude.ai subscription; "
+                             "run 'claude auth login'")))
+        else:
+            results.append(("Claude plan login", fail_mark, "Not logged in: run 'claude' once and sign in"))
+    else:
+        results.append(("LLM provider", warn_mark,
+                        f"settings llm.provider = {llm_provider()!r} (API keys; not the default)"))
+
+    leaked = auth_vars_present()
+    if leaked:
+        results.append(("API keys in shell", warn_mark,
+                        (f"{', '.join(leaked)} set; ApplyPilot strips them from every Claude call, "
+                         "but unset them so other tools don't bill an API account")))
+    else:
+        results.append(("API keys in shell", ok_mark, "None set"))
+
+    # --- Tier 3: auto-apply ---
+    try:
+        results.append(("Chrome/Chromium", ok_mark, get_chrome_path()))
+    except FileNotFoundError:
+        results.append(("Chrome/Chromium", fail_mark,
+                        "Install Chrome or set CHROME_PATH (needed for auto-apply)"))
+
+    npx_bin = shutil.which("npx")
+    if npx_bin:
+        results.append(("Node.js (npx)", ok_mark, npx_bin))
+    else:
+        results.append(("Node.js (npx)", fail_mark, "Install Node.js 18+ from nodejs.org (needed for auto-apply)"))
+
+    if os.environ.get("CAPSOLVER_API_KEY"):
+        results.append(("CapSolver API key", warn_mark,
+                        "Enabled; CLAUDE.md security decision #17 recommends leaving it off"))
+    else:
+        results.append(("CapSolver API key", opt_mark, "Not set"))
+
+    # --- Render ---
+    console.print()
+    console.print("[bold]ApplyPilot Doctor[/bold]\n")
+    col_w = max(len(r[0]) for r in results) + 2
+    for check, status, note in results:
+        console.print(f"  {check}{' ' * (col_w - len(check))}{status}  [dim]{note}[/dim]")
+    console.print()
+
+    tier = get_tier()
+    console.print(f"[bold]Current tier: Tier {tier} ({TIER_LABELS[tier]})[/bold]")
+    for t in range(1, 4):
+        cmds = ", ".join(TIER_COMMANDS[t])
+        if t <= tier:
+            console.print(f"  [green]Tier {t} {TIER_LABELS[t]}: available[/green]  [dim]({cmds})[/dim]")
+        else:
+            console.print(f"  [dim]Tier {t} {TIER_LABELS[t]}: locked ({cmds})[/dim]")
+    if tier == 1:
+        console.print("[dim]  Tier 2 needs Claude Code CLI (logged in). Tier 3 also needs Chrome.[/dim]")
+    elif tier == 2:
+        console.print("[dim]  Tier 3 needs Claude Code CLI + Chrome (and Node.js for Playwright).[/dim]")
+    console.print()
 
 
 # `applypilot human-review` was deleted in plan 5 of the apply UX overhaul.

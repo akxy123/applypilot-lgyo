@@ -507,7 +507,7 @@ def extract_with_llm(page, url: str) -> dict:
     )
 
     try:
-        client = get_client()
+        client = get_client(stage="enrich")
         t0 = time.time()
         raw = client.ask(prompt, temperature=0.0, max_tokens=4096)
         elapsed = time.time() - t0
@@ -946,7 +946,7 @@ def _run_detail_scraper(
     """
     skip_filter = " AND ".join(f"site != '{s}'" for s in SKIP_DETAIL_SITES)
     where = (
-        f"WHERE ({skip_filter}) AND ("
+        f"WHERE ({skip_filter}) AND COALESCE(red_flag_action, '') != 'skip' AND ("
         "  detail_scraped_at IS NULL "
         "  OR (detail_error_category = 'retriable' "
         "      AND (enrich_next_retry_at IS NULL OR enrich_next_retry_at <= datetime('now')))"
@@ -1148,6 +1148,16 @@ def run_enrichment(limit: int = 100, workers: int = 1) -> dict:
         if sample and not sample[0].startswith("http"):
             updated = resolve_wttj_urls(conn)
             log.info("WTTJ: %d URLs updated", updated)
+
+    # Red-flag rules run before any page is fetched, since the extraction
+    # fallback can call the model. Only title/snippet text is known here;
+    # postings are screened again with the full description before scoring.
+    from applypilot.scoring.red_flags import screen_jobs
+    pending = [dict(r) for r in conn.execute(
+        "SELECT * FROM jobs WHERE detail_scraped_at IS NULL "
+        "AND red_flag_checked_at IS NULL"
+    ).fetchall()]
+    screen_jobs(conn, pending)
 
     # Run the detail scraper
     stats = _run_detail_scraper(conn, max_per_site=limit, workers=workers)

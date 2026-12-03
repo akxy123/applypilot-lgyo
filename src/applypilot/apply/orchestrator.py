@@ -76,6 +76,7 @@ from applypilot.database import (
     get_connection,
     transition_state,
 )
+from applypilot.settings import min_score as configured_min_score
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +146,7 @@ def worker_loop(worker_id: int = 0, limit: int = 1,
                 max_score: int | None = None,
                 max_age_days: int | None = None,
                 headless: bool = False,
-                model: str = "sonnet", dry_run: bool = False,
+                model: str = "sonnet", dry_run: bool = True,
                 fresh_sessions: bool = False,
                 total_workers: int = 1,
                 no_hitl: bool = False) -> tuple[int, int]:
@@ -169,7 +170,7 @@ def worker_loop(worker_id: int = 0, limit: int = 1,
     """
     from applypilot.apply.launcher import _start_worker_listener, _stop_worker_listener
     if min_score is None:
-        min_score = config.DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = config.DEFAULTS["max_job_age_days"]
 
@@ -205,7 +206,7 @@ def _worker_loop_body(
     from applypilot.apply.launcher import (
         _stop_event, _worker_state, _worker_state_lock,
         _takeover_events, _handback_events, _qa_queue,
-        run_job, acquire_job, mark_result, release_lock,
+        run_job, acquire_job, mark_result, mark_dry_run, release_lock,
     )
     # ── Reconnect probe ───────────────────────────────────────────────────────
     # If a previous run was killed while Chrome was running, adopt the existing
@@ -226,7 +227,7 @@ def _worker_loop_body(
 
         job = acquire_job(target_url=_effective_target, min_score=min_score,
                           max_score=max_score, max_age_days=max_age_days,
-                          worker_id=worker_id)
+                          worker_id=worker_id, dry_run=dry_run)
         if not job:
             if not continuous:
                 add_event(f"[W{worker_id}] Queue empty")
@@ -300,9 +301,11 @@ def _worker_loop_body(
                     "Do NOT navigate away from the current page unless it is completely blank."
                 )
 
+            # A job escalated after repeated failures runs on opus (Fix 13).
+            job_model = job.get("apply_model") or model
             result, duration_ms, screening_qs = run_job(
                 job, port=port, worker_id=worker_id,
-                model=model, dry_run=dry_run,
+                model=job_model, dry_run=dry_run,
                 skip_tab_reset=_this_had_interrupted_job,
                 extra_context=_reconnect_ctx,
             )
@@ -325,8 +328,21 @@ def _worker_loop_body(
                     failed += 1
                     _stop_event.set()
                     break
+                elif result == "applied" and dry_run:
+                    # A dry run never submits: never record it as applied.
+                    mark_dry_run(job["url"], duration_ms=duration_ms)
+                    from applypilot import escalation
+                    from applypilot.database import get_connection
+                    escalation.apply_succeeded(get_connection(), job["url"])
+                    add_event(f"[W{worker_id}] Dry run OK (not submitted): {(job.get('title') or '')[:30]}")
+                    applied += 1  # counts toward --limit so the worker moves on
+                    update_state(worker_id, jobs_applied=applied, jobs_done=applied + failed)
+                    break
                 elif result == "applied":
                     mark_result(job["url"], "applied", duration_ms=duration_ms)
+                    from applypilot import escalation
+                    from applypilot.database import get_connection
+                    escalation.apply_succeeded(get_connection(), job["url"])
                     _record_job_history(worker_id, job, result, duration_ms)
                     applied += 1
                     update_state(worker_id, jobs_applied=applied,
@@ -448,6 +464,17 @@ def _worker_loop_body(
                     relaunch = True
                     continue
 
+                elif dry_run:
+                    # A dry run that could not finish says nothing about a live
+                    # one: report it, leave the job as it was, never escalate.
+                    reason = result.split(":", 1)[-1] if ":" in result else result
+                    release_lock(job["url"])
+                    add_event(f"[W{worker_id}] Dry run stopped ({reason[:40]}): {(job.get('title') or '')[:30]}")
+                    logger.warning("Dry run stopped for %s: %s", job["url"], reason)
+                    failed += 1
+                    update_state(worker_id, jobs_failed=failed, jobs_done=applied + failed)
+                    break
+
                 else:
                     reason = result.split(":", 1)[-1] if ":" in result else result
                     # login_required: route to HITL with banner + wait
@@ -497,8 +524,23 @@ def _worker_loop_body(
 
                     else:
                         perm = _is_permanent_failure(result)
+                        # Decide on escalation BEFORE recording this failure, so the
+                        # previous error is still there to compare (Fix 13).
+                        action = "retry"
+                        if not perm:
+                            from applypilot import escalation
+                            from applypilot.database import get_connection
+                            action = escalation.handle_apply_failure(
+                                get_connection(), job["url"], reason, job_model)
                         mark_result(job["url"], "failed", reason,
                                     permanent=perm, duration_ms=duration_ms)
+                        if action == "manual":
+                            from applypilot import escalation
+                            from applypilot.database import get_connection
+                            escalation.send_to_manual_review(
+                                get_connection(), job["url"], "apply", reason)
+                        elif action == "escalate":
+                            add_event(f"[W{worker_id}] Escalating to opus: {(job.get('title') or '')[:30]}")
                         _log_failed_attempt(job, reason, worker_id, duration_ms, perm)
                         _record_job_history(worker_id, job, result, duration_ms)
                         failed += 1
@@ -583,7 +625,7 @@ def main(limit: int = 1, target_url: str | None = None,
          min_score: int | None = None, max_score: int | None = None,
          max_age_days: int | None = None,
          headless: bool = False, model: str = "sonnet",
-         dry_run: bool = False, continuous: bool = False,
+         dry_run: bool = True, continuous: bool = False,
          poll_interval: int = 60, workers: int = 1,
          fresh_sessions: bool = False, no_hitl: bool = False,
          no_focus: bool = False) -> None:

@@ -184,12 +184,25 @@ def load_base_urls() -> dict[str, str | None]:
     return cfg.get("base_urls", {})
 
 
+def location_filter(search_cfg: dict | None) -> tuple[list[str], list[str]]:
+    """(accept, reject) patterns for non-remote job locations, from searches.yaml.
+
+    Reads location_accept / location_reject_non_remote, or the example file's
+    location.accept_patterns / reject_patterns. With no accept patterns at all
+    every location passes: the searches already name where to look.
+    """
+    cfg = search_cfg or {}
+    nested = cfg.get("location") if isinstance(cfg.get("location"), dict) else {}
+    accept = cfg.get("location_accept") or nested.get("accept_patterns") or [""]
+    reject = cfg.get("location_reject_non_remote") or nested.get("reject_patterns") or []
+    return list(accept), list(reject)
+
+
 # ---------------------------------------------------------------------------
 # Default values — referenced across modules instead of magic numbers
 # ---------------------------------------------------------------------------
 
 DEFAULTS = {
-    "min_score": 8,                           # was 7; per 2026-04-23 funnel spec
     "max_job_age_days": 14,                   # stale-job cutoff (discovered_at)
     "max_in_flight_per_company": 3,           # hard cap per company (apply-time)
     "in_flight_window_days": 30,              # window for in-flight count
@@ -232,16 +245,16 @@ def get_tier() -> int:
     """Detect the current tier based on available dependencies.
 
     Tier 1 (Discovery):            Python + pip
-    Tier 2 (AI Scoring & Tailoring): + LLM API key
+    Tier 2 (AI Scoring & Tailoring): + an LLM: Claude Code CLI (default
+                                     provider) or, with llm.provider set to
+                                     an API provider, an API key
     Tier 3 (Full Auto-Apply):       + Claude Code CLI + Chrome
     """
     load_env()
 
-    has_llm = any(os.environ.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL"))
-    if not has_llm:
-        return 1
-
     has_claude = shutil.which("claude") is not None
+    if not _has_llm(has_claude):
+        return 1
     try:
         get_chrome_path()
         has_chrome = True
@@ -252,6 +265,17 @@ def get_tier() -> int:
         return 3
 
     return 2
+
+
+def _uses_claude_code() -> bool:
+    from applypilot import settings
+    return str((settings.load_settings().get("llm") or {}).get("provider") or "claude-code").lower() == "claude-code"
+
+
+def _has_llm(has_claude: bool | None = None) -> bool:
+    if _uses_claude_code():
+        return shutil.which("claude") is not None if has_claude is None else has_claude
+    return any(os.environ.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL"))
 
 
 def check_tier(required: int, feature: str) -> None:
@@ -269,10 +293,10 @@ def check_tier(required: int, feature: str) -> None:
     _console = Console(stderr=True)
 
     missing: list[str] = []
-    if required >= 2 and not any(os.environ.get(k) for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL")):
-        missing.append("LLM API key — run [bold]applypilot init[/bold] or set GEMINI_API_KEY")
+    if required >= 2 and not _has_llm():
+        missing.append("Claude Code CLI — install from [bold]https://claude.ai/code[/bold] and log in")
     if required >= 3:
-        if not shutil.which("claude"):
+        if not shutil.which("claude") and not _uses_claude_code():
             missing.append("Claude Code CLI — install from [bold]https://claude.ai/code[/bold]")
         try:
             get_chrome_path()

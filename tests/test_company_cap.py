@@ -2,6 +2,17 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
+
+@pytest.fixture
+def seed_job(seed_job):
+    """Jobs seeded here are apply candidates: resume + cover letter, ready_to_apply."""
+    def _seed(conn, **kw):
+        kw.setdefault("state", "ready_to_apply")
+        return seed_job(conn, **kw)
+    return _seed
+
 
 def _iso(days_ago: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=days_ago)).isoformat()

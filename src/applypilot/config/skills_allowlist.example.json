@@ -1,0 +1,8 @@
+{
+  "_comment": "Copy to ~/.applypilot/skills_allowlist.json and list only skills you really have. Tailored resumes may select and reorder these but never add others. Categories are optional; a flat list also works.",
+  "skills": {
+    "Sales": ["Prospecting", "Discovery Calls", "Negotiation", "Pipeline Management"],
+    "Tools": ["Salesforce", "HubSpot", "Microsoft Excel"],
+    "Languages": ["English", "Spanish"]
+  }
+}

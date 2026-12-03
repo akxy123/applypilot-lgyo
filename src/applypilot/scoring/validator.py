@@ -41,7 +41,8 @@ BANNED_WORDS: list[str] = [
 # letters before this existed.
 CL_BANNED_PATTERNS: list[tuple[str, str]] = [
     ("align with", r"\balign(s|ed|ing)?\s+with\b"),
-    ("demonstrate", r"\bdemonstrat\w*\b"),
+    # The verb only: "product demonstrations" is a sales skill, not filler.
+    ("demonstrate", r"\bdemonstrat(e|es|ed|ing)\b"),
     ("happy to walk through", r"\bhappy to walk (you\s+)?through\b"),
     ("resonate", r"\bresonat\w*\b"),
 ]
@@ -77,7 +78,63 @@ FABRICATION_WATCHLIST: set[str] = {
     "pmp", "scrum master",
 }
 
-REQUIRED_SECTIONS: set[str] = {"SUMMARY", "TECHNICAL SKILLS", "EXPERIENCE", "PROJECTS", "EDUCATION"}
+# PROJECTS is optional: a candidate without projects gets no empty heading.
+REQUIRED_SECTIONS: set[str] = {"SUMMARY", "TECHNICAL SKILLS", "EXPERIENCE", "EDUCATION"}
+
+# Job boards and aggregators. A listing's source is never its employer, so
+# none of these may be presented as the company in a resume or letter.
+JOB_BOARD_NAMES: tuple[str, ...] = (
+    "indeed", "linkedin", "glassdoor", "ziprecruiter", "google jobs",
+    "simplyhired", "monster", "dice", "talent.com", "careerjet",
+)
+_JOB_BOARD_RE = re.compile(
+    r"\b(" + "|".join(re.escape(b) for b in JOB_BOARD_NAMES) + r")\b", re.IGNORECASE
+)
+
+
+def is_job_board(name: str | None) -> bool:
+    """True when ``name`` is a job board / aggregator rather than an employer."""
+    n = (name or "").strip().lower()
+    if not n:
+        return False
+    n = re.sub(r"[\s,.]*\b(inc|llc|ltd|corp|corporation)\.?$", "", n).strip()
+    n = n.removesuffix(".com")
+    # "Google" alone is a real employer; only "Google Jobs" is the board.
+    return n in JOB_BOARD_NAMES or f"{n}.com" in JOB_BOARD_NAMES
+
+
+def _named_as_employer(text: str, board: str) -> bool:
+    b = re.escape(board)
+    return bool(re.search(
+        rf"\b(?:drawn to|join(?:ing)?|work(?:ing)? (?:at|for)|role at|position at|team at|opportunity at|"
+        rf"applying (?:to|at)|excited about)\s+{b}\b|\b{b}'s (?:team|mission|product|company|role)",
+        text, re.IGNORECASE))
+
+
+# URLs and bare domains, e.g. the candidate's own linkedin.com/in/... profile
+# link in a resume header or letter sign-off: never an employer mention.
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+|\b[\w.-]+\.(?:com|net|org|io|co|ai)(?:/\S*)?", re.IGNORECASE)
+
+
+def job_boards_named(text: str, company: str | None = None, master_resume: str = "") -> list[str]:
+    """Job-board names mentioned in ``text``, ignoring the real employer's own
+    name and any URL (a profile link is not a claim about the employer).
+
+    A board the master resume itself mentions (e.g. "LinkedIn Advertising" as
+    real experience) is only flagged when phrased as the employer."""
+    own = (company or "").strip().lower()
+    found: list[str] = []
+    body = _URL_RE.sub(" ", text or "")
+    experienced = {b.group(1).lower() for b in _JOB_BOARD_RE.finditer(_URL_RE.sub(" ", master_resume or ""))}
+    for m in _JOB_BOARD_RE.finditer(body):
+        name = m.group(1).lower()
+        if name in experienced and not _named_as_employer(body, name):
+            continue
+        if own and (name == own or name in own.split()):
+            continue  # the posting really is at this company
+        if name not in found:
+            found.append(name)
+    return found
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -146,7 +203,10 @@ def validate_json_fields(data: dict, profile: dict) -> dict:
     # Skills: check for fabrication (exclude items that are in user's actual profile)
     allowed_skills = _build_skills_set(profile)
     if isinstance(data["skills"], dict):
-        skills_text = " ".join(str(v) for v in data["skills"].values()).lower()
+        skills_text = " ".join(
+            " ".join(map(str, v)) if isinstance(v, (list, tuple)) else str(v)
+            for v in data["skills"].values()
+        ).lower()
         for fake in FABRICATION_WATCHLIST:
             if len(fake) <= 2:
                 continue
@@ -231,7 +291,6 @@ def validate_tailored_resume(text: str, profile: dict, original_text: str = "") 
         "SUMMARY": ["summary", "professional summary", "profile"],
         "TECHNICAL SKILLS": ["technical skills", "skills", "tech stack", "core skills", "technologies"],
         "EXPERIENCE": ["experience", "work experience", "professional experience"],
-        "PROJECTS": ["projects", "personal projects", "key projects", "selected projects"],
         "EDUCATION": ["education", "academic background"],
     }
     for section, variants in section_variants.items():
@@ -322,11 +381,13 @@ def validate_tailored_resume(text: str, profile: dict, original_text: str = "") 
 
 # ── Cover Letter Validation ──────────────────────────────────────────────
 
-def validate_cover_letter(text: str) -> dict:
+def validate_cover_letter(text: str, company: str | None = None, master_resume: str = "") -> dict:
     """Programmatic validation of a cover letter.
 
     Args:
         text: The cover letter text to validate.
+        company: The posting's employer ('' / None when unknown). Used to
+            reject letters that present a job board as the employer.
 
     Returns:
         {"passed": bool, "errors": list[str]}
@@ -338,6 +399,15 @@ def validate_cover_letter(text: str) -> dict:
     # 1. Em dashes
     if "\u2014" in text or "\u2013" in text:
         errors.append("Contains em dash or en dash.")
+
+    # 1b. A job board is never the employer. Any mention is rejected so the
+    # letter is regenerated.
+    boards = job_boards_named(text, company, master_resume)
+    if boards:
+        errors.append(
+            f"Names a job board ({', '.join(boards)}); the listing source is not the employer. "
+            'Remove it; if the company is unknown, say "your team".'
+        )
 
     # 2. Banned words (style warning, not hard error — judge layer evaluates tone)
     found = [w for w in BANNED_WORDS if re.search(r"\b" + re.escape(w) + r"\b", text_lower)]

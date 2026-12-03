@@ -59,9 +59,7 @@ def _load_location_filter(search_cfg: dict | None = None):
     """Load location accept/reject lists from search config."""
     if search_cfg is None:
         search_cfg = config.load_search_config()
-    accept = search_cfg.get("location_accept", [])
-    reject = search_cfg.get("location_reject_non_remote", [])
-    return accept, reject
+    return config.location_filter(search_cfg)
 
 
 def _location_ok(location: str | None, accept: list[str], reject: list[str]) -> bool:
@@ -397,7 +395,7 @@ def judge_api_responses(api_responses: list[dict]) -> list[dict]:
     if not api_responses:
         return []
 
-    client = get_client()
+    client = get_client(stage="enrich")
     relevant: list[dict] = []
 
     for resp in api_responses:
@@ -682,7 +680,7 @@ def ask_llm(prompt: str, max_tokens: int = 8192, quality: bool = False) -> tuple
     quality=True routes to the quality fallback chain (Pro → GPT-4 → Sonnet)
     for harder pages where the fast model returns empty/unparseable JSON.
     """
-    client = get_client(quality=quality)
+    client = get_client(quality=quality, stage="enrich")
     t0 = time.time()
     text = client.ask(prompt, temperature=0.0, max_tokens=max_tokens)
     elapsed = time.time() - t0

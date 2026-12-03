@@ -17,6 +17,17 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 class TestSuppressRestoreNag(unittest.TestCase):
     """_suppress_restore_nag() must patch preferences without destroying extension state."""
 
+    def setUp(self):
+        # The extension key is persisted under config.APP_DIR; point it at a
+        # temp dir so tests never write into the real ~/.applypilot.
+        from unittest.mock import patch
+
+        from applypilot import config
+        app_dir = Path(tempfile.mkdtemp())
+        patcher = patch.object(config, "APP_DIR", app_dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _make_prefs(self, extra: dict | None = None) -> tuple[Path, Path]:
         """Write a minimal Preferences file to a temp dir. Returns (profile_dir, prefs_file)."""
         tmp = tempfile.mkdtemp()
@@ -185,6 +196,61 @@ class TestSuppressRestoreNag(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         from applypilot.apply.chrome import _suppress_restore_nag
         _suppress_restore_nag(tmp)  # should not raise
+
+
+class TestExtensionKey(unittest.TestCase):
+    """Extension key generation and ID derivation run in-process, no openssl."""
+
+    # A throwaway RSA-2048 public key (SubjectPublicKeyInfo DER, base64).
+    # Expected ID computed with openssl, independently of our code:
+    #   openssl pkey -in k.pem -pubout -outform DER -out pub.der
+    #   openssl dgst -sha256 -r pub.der | cut -c1-32 | tr '0-9a-f' 'a-p'
+    KNOWN_PUBKEY_B64 = (
+        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4mWCuICaffURfNffC22YU/e74zO6"
+        "dD0uOF5/G7ju6GgxIVam90lbodmBDT/oEgmJM0cP9fL3YRL9faNOFZdWEwu7JhtkmbjdzaKi"
+        "oD8mcsVTEFT3uSXOt+LjY0g20GB7iGV4zujcXjRZMAOF7xZFHuuKMJOi6LrA/waDuDDQI6Qs"
+        "zGy4Wy7IVQRQ6+Dg63KiEQJljncZdRup8Xj0NY/kdEPKytZtjaAHHET0M9h0afhJB7+qL5Gt"
+        "cHXyu1cFxcLVViOR/q/TVuAvMx+1QaHrleSOMoaaqXnZ4ipH52TjDKpc54n/zOPBaZgl/a6/"
+        "5wKoZlm7Q9l0pqUM6xgGP9GWkQIDAQAB"
+    )
+    KNOWN_EXT_ID = "hhdnefgomdakmbjcfbejldfhclikkjdh"
+
+    def setUp(self):
+        from unittest.mock import patch
+
+        from applypilot import config
+        self.app_dir = Path(tempfile.mkdtemp())
+        patcher = patch.object(config, "APP_DIR", self.app_dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_known_key_matches_openssl_id(self):
+        from applypilot.apply.chrome import _compute_extension_id
+        self.assertEqual(_compute_extension_id(self.KNOWN_PUBKEY_B64), self.KNOWN_EXT_ID)
+
+    def test_generated_key_is_rsa2048_spki_without_subprocess(self):
+        import base64
+        import subprocess
+        from unittest.mock import patch
+
+        from cryptography.hazmat.primitives.serialization import load_der_public_key
+
+        from applypilot.apply.chrome import _compute_extension_id, _get_or_create_extension_key
+
+        with patch.object(subprocess, "check_output", side_effect=AssertionError("openssl called")), \
+             patch.object(subprocess, "run", side_effect=AssertionError("openssl called")):
+            b64 = _get_or_create_extension_key()
+
+        pub = load_der_public_key(base64.b64decode(b64))  # raises if not valid SPKI DER
+        self.assertEqual(pub.key_size, 2048)
+        ext_id = _compute_extension_id(b64)
+        self.assertRegex(ext_id, r"^[a-p]{32}$")
+
+    def test_key_persisted_and_reused(self):
+        from applypilot.apply.chrome import _get_or_create_extension_key
+        first = _get_or_create_extension_key()
+        self.assertEqual((self.app_dir / "extension_key.b64").read_text(encoding="utf-8"), first)
+        self.assertEqual(_get_or_create_extension_key(), first)
 
 
 class TestSetupWorkerProfileExtensionWipe(unittest.TestCase):

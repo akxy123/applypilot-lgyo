@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from applypilot.config import DB_PATH
+from applypilot.settings import min_score as configured_min_score
 
 _log = logging.getLogger(__name__)
 
@@ -354,7 +355,27 @@ _ALL_COLUMNS: dict[str, str] = {
     "enrich_next_retry_at": "TEXT",
     "score_attempts": "INTEGER DEFAULT 0",
     "score_next_retry_at": "TEXT",
+    # Red-flag filter (scoring/red_flags.py): 'skip' | 'manual' | NULL
+    "red_flag_action": "TEXT",
+    "red_flag_rule": "TEXT",
+    "red_flag_detail": "TEXT",
+    "red_flag_checked_at": "TEXT",
+    # Pre-submit check (scoring/presubmit.py): 'pass' | 'fail' | NULL
+    "presubmit_status": "TEXT",
+    "presubmit_reasons": "TEXT",
+    "presubmit_at": "TEXT",
+    # Escalation (escalation.py): failed package checks, and the model to use
+    # for this job's next generation / apply ('opus' once escalated).
+    "gen_failures": "INTEGER DEFAULT 0",
+    "gen_model": "TEXT",
+    "apply_model": "TEXT",
+    # Which pipeline produced the score and the package. Apply requires both
+    # to be current, so nothing from an older scorer or generator is sent.
+    "scorer_version": "INTEGER",
+    "package_version": "INTEGER",
 }
+
+SCORER_VERSION = 12
 
 
 def ensure_columns(conn: sqlite3.Connection | None = None) -> list[str]:
@@ -427,6 +448,39 @@ def ensure_columns(conn: sqlite3.Connection | None = None) -> list[str]:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jst_at ON job_state_transitions(at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state)")
 
+    # Token usage per Claude Code call, by stage (added with the claude-code provider).
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS llm_usage (
+            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts                    TEXT NOT NULL,
+            stage                 TEXT NOT NULL,
+            model                 TEXT NOT NULL,
+            input_tokens          INTEGER DEFAULT 0,
+            output_tokens         INTEGER DEFAULT 0,
+            cache_read_tokens     INTEGER DEFAULT 0,
+            cache_creation_tokens INTEGER DEFAULT 0,
+            cost_usd              REAL DEFAULT 0,
+            duration_ms           INTEGER,
+            is_error              INTEGER DEFAULT 0
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_llm_usage_ts ON llm_usage(ts)")
+
+    # Model escalations (escalation.py), one row per escalation decision.
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS escalations (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts         TEXT NOT NULL,
+            job_url    TEXT NOT NULL,
+            stage      TEXT NOT NULL,
+            reason     TEXT,
+            from_model TEXT,
+            to_model   TEXT,
+            outcome    TEXT NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_escalations_ts ON escalations(ts)")
+
     if changed:
         commit_with_retry(conn)
 
@@ -491,10 +545,10 @@ VALID_STATES: frozenset[str] = frozenset({
 
 VALID_TRANSITIONS: dict[str, frozenset[str]] = {
     "discovered":     frozenset({"enriched", "enrich_failed", "archived"}),
-    "enriched":       frozenset({"scored", "score_failed", "archived"}),
+    "enriched":       frozenset({"scored", "low_score", "score_failed", "archived"}),
     "enrich_failed":  frozenset({"enriched", "archived"}),  # retriable
     "scored":         frozenset({"low_score", "tailoring", "tailored", "tailor_failed", "archived"}),
-    "score_failed":   frozenset({"scored", "archived"}),
+    "score_failed":   frozenset({"scored", "low_score", "archived"}),
     "low_score":      frozenset({"archived", "tailoring"}),  # manual override
     "tailoring":      frozenset({"tailored", "tailor_failed"}),
     "tailor_failed":  frozenset({"tailoring", "tailored", "archived"}),
@@ -514,6 +568,33 @@ VALID_TRANSITIONS: dict[str, frozenset[str]] = {
     "ghosted":        frozenset({"archived", "responded"}),  # reopen possible
     "archived":       frozenset(),
 }
+
+
+def apply_ready_sql(alias: str = "", max_attempts: int | None = None) -> str:
+    """SQL predicate for "apply may pick this job up", shared by every caller.
+
+    Selection is by the canonical ``state`` column: ``ready_to_apply``, or
+    ``apply_failed`` while retries remain. The job must also have a tailored
+    resume AND a cover letter, an application URL, no submission yet, be
+    eligible, and not be red-flagged for skip or manual review. acquire_job,
+    the pending_apply stage and every "ready" count in ``applypilot status``
+    use this one definition so they agree.
+    """
+    from applypilot.config import DEFAULTS
+    p = f"{alias}." if alias else ""
+    retries = int(DEFAULTS["max_apply_attempts"] if max_attempts is None else max_attempts)
+    return (
+        f"({p}state = 'ready_to_apply' "
+        f" OR ({p}state = 'apply_failed' AND COALESCE({p}apply_attempts, 0) < {retries})) "
+        f"AND {p}tailored_resume_path IS NOT NULL AND {p}tailored_resume_path != '' "
+        f"AND {p}cover_letter_path IS NOT NULL AND {p}cover_letter_path != '' "
+        f"AND {p}application_url IS NOT NULL AND {p}application_url != '' "
+        f"AND {p}applied_at IS NULL "
+        f"AND COALESCE({p}scorer_version, 0) >= {SCORER_VERSION} "
+        f"AND COALESCE({p}package_version, 0) >= {SCORER_VERSION} "
+        f"AND ({p}eligibility IS NULL OR {p}eligibility = 'eligible') "
+        f"AND COALESCE({p}red_flag_action, '') NOT IN ('skip', 'manual')"
+    )
 
 
 def transition_state(conn: sqlite3.Connection, job_url: str, to_state: str,
@@ -902,7 +983,8 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
 
     stats["unscored"] = conn.execute(
         "SELECT COUNT(*) FROM jobs "
-        "WHERE full_description IS NOT NULL AND fit_score IS NULL"
+        "WHERE full_description IS NOT NULL AND fit_score IS NULL "
+        "AND COALESCE(red_flag_action, '') != 'skip'"
     ).fetchone()[0]
 
     # Score distribution
@@ -918,13 +1000,12 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         "SELECT COUNT(*) FROM jobs WHERE tailored_resume_path IS NOT NULL"
     ).fetchone()[0]
 
-    from applypilot.config import DEFAULTS as _DEFAULTS
     stats["untailored_eligible"] = conn.execute(
         "SELECT COUNT(*) FROM jobs "
         "WHERE fit_score >= ? AND full_description IS NOT NULL "
         "AND tailored_resume_path IS NULL "
         "AND (eligibility IS NULL OR eligibility = 'eligible')",
-        (_DEFAULTS["min_score"],),
+        (configured_min_score(),),
     ).fetchone()[0]
 
     stats["tailor_exhausted"] = conn.execute(
@@ -954,11 +1035,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
     ).fetchone()[0]
 
     stats["ready_to_apply"] = conn.execute(
-        "SELECT COUNT(*) FROM jobs "
-        "WHERE tailored_resume_path IS NOT NULL "
-        "AND applied_at IS NULL "
-        "AND application_url IS NOT NULL "
-        "AND (eligibility IS NULL OR eligibility = 'eligible')"
+        f"SELECT COUNT(*) FROM jobs WHERE {apply_ready_sql()}"
     ).fetchone()[0]
 
     stats["needs_human"] = conn.execute(
@@ -994,9 +1071,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         SELECT
             fit_score,
             SUM(CASE WHEN applied_at IS NOT NULL THEN 1 ELSE 0 END)            AS applied,
-            SUM(CASE WHEN applied_at IS NULL
-                      AND cover_letter_path IS NOT NULL
-                      AND COALESCE(apply_status,'') NOT IN ('applied','manual','needs_human')
+            SUM(CASE WHEN {ready}
                  THEN 1 ELSE 0 END)                                             AS cover_ready,
             SUM(CASE WHEN applied_at IS NULL
                       AND tailored_resume_path IS NOT NULL
@@ -1013,7 +1088,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         WHERE fit_score >= 6
         GROUP BY fit_score
         ORDER BY fit_score DESC
-    """).fetchall()
+    """.replace("{ready}", apply_ready_sql())).fetchall()
     stats["score_funnel"] = [
         {"score": row[0], "applied": row[1], "cover_ready": row[2],
          "tailored": row[3], "needs_tailor": row[4], "errors": row[5]}
@@ -1536,7 +1611,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         conn = get_connection()
 
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = DEFAULTS["max_job_age_days"]
 
@@ -1549,7 +1624,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         ),
         "enriched": "full_description IS NOT NULL",
         "pending_score": (
-            "full_description IS NOT NULL AND ("
+            "full_description IS NOT NULL AND COALESCE(red_flag_action, '') != 'skip' AND ("
             "  (fit_score IS NULL AND score_error IS NULL) "
             "  OR (score_error IS NOT NULL AND score_attempts < 5 "
             "      AND (score_next_retry_at IS NULL OR score_next_retry_at <= datetime('now')))"
@@ -1564,21 +1639,21 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         "pending_tailor": (
             "fit_score >= ? AND full_description IS NOT NULL "
             "AND tailored_resume_path IS NULL AND COALESCE(tailor_attempts, 0) < 5 "
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
+            "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            "AND COALESCE(red_flag_action, '') != 'skip' "
+            "AND COALESCE(state, '') != 'manual_only'"
         ),
         "pending_cover": (
             "fit_score >= ? AND tailored_resume_path IS NOT NULL "
             "AND full_description IS NOT NULL "
             "AND (cover_letter_path IS NULL OR cover_letter_path = '') "
             "AND COALESCE(cover_attempts, 0) < 5 "   # keep in sync with cover_letter.MAX_ATTEMPTS
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
+            "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            "AND COALESCE(red_flag_action, '') != 'skip' "
+            "AND COALESCE(state, '') != 'manual_only'"
         ),
         "tailored": "tailored_resume_path IS NOT NULL",
-        "pending_apply": (
-            "tailored_resume_path IS NOT NULL AND applied_at IS NULL "
-            "AND application_url IS NOT NULL "
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
-        ),
+        "pending_apply": apply_ready_sql(),
         "applied": "applied_at IS NOT NULL",
     }
 
@@ -1598,6 +1673,13 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         where += " AND discovered_at > datetime('now', ?)"
         params.append(f"-{max_age_days} days")
 
+    # Of what passes the red-flag filter, employer-ATS postings go first.
+    ats_order = ""
+    if stage.startswith("pending_") and stage != "pending_detail":
+        from applypilot.scoring.red_flags import ats_rank_sql, load_rules
+        if (load_rules().get("ranking") or {}).get("ats_first", True):
+            ats_order = ats_rank_sql() + ", "
+
     query = f"""
         SELECT * FROM (
             SELECT *, ROW_NUMBER() OVER (
@@ -1606,7 +1688,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
             ) AS _site_rank
             FROM jobs WHERE {where}
         )
-        ORDER BY fit_score DESC NULLS LAST, _site_rank ASC, discovered_at DESC
+        ORDER BY {ats_order}fit_score DESC NULLS LAST, _site_rank ASC, discovered_at DESC
     """
     if limit > 0:
         query += " LIMIT ?"

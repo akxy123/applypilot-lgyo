@@ -1,0 +1,6 @@
+# Known test failures on origin/main, ignored by .githooks/pre-push.
+# One pytest node id per line. Remove an entry once it is fixed.
+#
+# Recorded 2026-12-02 on Windows 10 / Python 3.13 (358 passed, 6 skipped, 6 failed).
+# 2026-12-02: the 6 TestSuppressRestoreNag entries were removed after Fix 15
+# (extension key generated in-process with `cryptography` instead of openssl).

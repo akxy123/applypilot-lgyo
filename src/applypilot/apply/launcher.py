@@ -8,10 +8,10 @@ result, and updates the database. Supports parallel workers via --workers.
 import atexit
 import json
 import logging
-import os
 import platform
 import queue
 import re
+import shutil
 import signal
 import socketserver
 import sqlite3
@@ -26,6 +26,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import (
+    apply_ready_sql,
     get_connection,
     categorize_apply_result,
     commit_with_retry,
@@ -33,6 +34,9 @@ from applypilot.database import (
     transition_state,
 )
 from applypilot.apply import prompt as prompt_mod
+from applypilot.apply.dry_run import BLOCKED_TOOLS as dry_run_blocked_tools
+from applypilot.claude_code import claude_executable, claude_subprocess_env
+from applypilot.settings import min_score as configured_min_score
 from applypilot.apply.chrome import (  # noqa: F401  (re-exports)
     launch_chrome, cleanup_worker, kill_all_chrome,
     detect_ats, save_ats_session, clear_ats_session,
@@ -201,14 +205,12 @@ def _run_mini_task(worker_id: int, cdp_port: int, instructions: str) -> subproce
 
     mcp_config_path = config.APP_DIR / f".mcp-apply-{worker_id}.json"
 
-    env = os.environ.copy()
-    env.pop("ANTHROPIC_API_KEY", None)
-    env.pop("CLAUDECODE", None)
-    env.pop("CLAUDE_CODE_ENTRYPOINT", None)
+    # Subscription billing only: strip every API/cloud auth variable.
+    env = claude_subprocess_env()
 
     proc = subprocess.Popen(
         [
-            "claude",
+            claude_executable(),
             "--model", "sonnet",
             "-p",
             "--mcp-config", str(mcp_config_path),
@@ -1275,7 +1277,7 @@ def _trigger_gmail_reauth() -> dict:
     """
     try:
         proc = subprocess.Popen(
-            ["npx", "-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11", "auth"],
+            [shutil.which("npx") or "npx", "-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11", "auth"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
@@ -1348,6 +1350,14 @@ def _refresh_gmail_token() -> bool:
 # MCP config
 # ---------------------------------------------------------------------------
 
+def _npx_server(args: list[str]) -> dict:
+    """An MCP server run through npx. On Windows npx is a .cmd script, which
+    can only be started through cmd."""
+    if platform.system() == "Windows":
+        return {"command": "cmd", "args": ["/c", "npx", *args]}
+    return {"command": "npx", "args": args}
+
+
 def _make_mcp_config(cdp_port: int, worker_id: int = 0) -> dict:
     """Build MCP config dict for a specific CDP port.
 
@@ -1363,25 +1373,21 @@ def _make_mcp_config(cdp_port: int, worker_id: int = 0) -> dict:
     vp = get_worker_viewport(worker_id)
     return {
         "mcpServers": {
-            "playwright": {
-                "command": "npx",
-                "args": [
+            "playwright": _npx_server([
                     # Pinned (was @latest — every apply run re-resolved the tag,
                     # so a compromised release would be picked up within hours).
                     # Bump deliberately after a release has soaked ~2 weeks;
                     # check `npm view @playwright/mcp@<v> dist.attestations.url`.
+                    "-y",
                     "@playwright/mcp@0.0.75",
                     f"--cdp-endpoint=http://localhost:{cdp_port}",
                     f"--viewport-size={vp[0]}x{vp[1]}",
                     f"--user-agent={_get_real_user_agent()}",
-                ],
-            },
-            "gmail": {
-                "command": "npx",
+            ]),
+            "gmail": _npx_server(
                 # Pinned: this package holds the Gmail OAuth tokens. 1.1.11
                 # verified byte-identical to the registry tarball 2026-06-10.
-                "args": ["-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11"],
-            },
+                ["-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11"]),
         }
     }
 
@@ -1432,7 +1438,7 @@ def acquire_job(target_url: str | None = None,
                 min_score: int | None = None,
                 max_score: int | None = None,
                 max_age_days: int | None = None,
-                worker_id: int = 0) -> dict | None:
+                worker_id: int = 0, dry_run: bool = True) -> dict | None:
     """Atomically acquire the next job to apply to.
 
     Enforces:
@@ -1447,7 +1453,7 @@ def acquire_job(target_url: str | None = None,
     from datetime import datetime, timedelta, timezone
 
     if min_score is None:
-        min_score = _cfg.DEFAULTS["min_score"]
+        min_score = configured_min_score()
     if max_age_days is None:
         max_age_days = _cfg.DEFAULTS["max_job_age_days"]
 
@@ -1499,12 +1505,13 @@ def acquire_job(target_url: str | None = None,
 
         if target_url:
             like = f"%{target_url.split('?')[0].rstrip('/')}%"
-            row = conn.execute("""
+            row = conn.execute(f"""
                 SELECT url, title, site, application_url, tailored_resume_path,
-                       fit_score, location, full_description, cover_letter_path, company
+                       fit_score, location, full_description, cover_letter_path, company,
+                       apply_model
                 FROM jobs
                 WHERE (url = ? OR application_url = ? OR application_url LIKE ? OR url LIKE ?)
-                  AND tailored_resume_path IS NOT NULL
+                  AND {apply_ready_sql()}
                   AND (apply_status IS NULL OR apply_status != 'in_progress')
                 ORDER BY
                     CASE WHEN url = ? OR application_url = ? THEN 0 ELSE 1 END
@@ -1512,10 +1519,25 @@ def acquire_job(target_url: str | None = None,
             """, (target_url, target_url, like, like,
                   target_url, target_url)).fetchone()
         else:
+            # All values below are bound as parameters (never interpolated into
+            # the SQL text). Ported from Pickle-Pixel/ApplyPilot@def1776.
             blocked_sites, blocked_patterns = _load_blocked()
-            site_filter = " AND ".join(f"site != '{s}'" for s in blocked_sites) if blocked_sites else "1=1"
-            url_filter = " AND ".join(f"url NOT LIKE '{p}'" for p in blocked_patterns) if blocked_patterns else "1=1"
-            max_score_filter = f"AND j.fit_score <= {max_score}" if max_score is not None else ""
+            blocked_sites = list(blocked_sites or [])
+            blocked_patterns = list(blocked_patterns or [])
+            if blocked_sites:
+                site_filter = f"j.site NOT IN ({','.join('?' * len(blocked_sites))})"
+            else:
+                site_filter = "1=1"
+            if blocked_patterns:
+                url_filter = " AND ".join("j.url NOT LIKE ?" for _ in blocked_patterns)
+            else:
+                url_filter = "1=1"
+            if max_score is not None:
+                max_score_filter = "AND j.fit_score <= ?"
+                max_score_params: list = [max_score]
+            else:
+                max_score_filter = ""
+                max_score_params = []
 
             # Per-worker concurrency: don't let two workers run the same company or ATS
             in_progress_rows = conn.execute(
@@ -1555,19 +1577,24 @@ def acquire_job(target_url: str | None = None,
             # eligible to fire after the first applies. Skip any candidate
             # whose application_url matches another row that's already in
             # flight (applied, in_progress, or needs_human).
+            # A job already dry-run is skipped by later dry runs (no loop on the
+            # same job) but is still picked up by a live run.
+            dry_run_ok = "" if dry_run else " OR j.apply_status = 'dry_run'"
+
+            # Of what passes the red-flag filter, employer-ATS postings go first.
+            from applypilot.scoring.red_flags import ats_rank_sql, load_rules
+            ats_order = (ats_rank_sql("j") + ", "
+                         if (load_rules().get("ranking") or {}).get("ats_first", True) else "")
             candidates = conn.execute(f"""
                 SELECT j.url, j.title, j.site, j.application_url,
                        j.tailored_resume_path, j.fit_score, j.location,
                        j.full_description, j.cover_letter_path, j.company,
-                       j.strategy
+                       j.strategy, j.apply_model
                 FROM jobs j
-                WHERE j.tailored_resume_path IS NOT NULL
-                  AND (j.apply_status IS NULL OR j.apply_status = 'failed')
-                  AND (j.apply_attempts IS NULL OR j.apply_attempts < {config.DEFAULTS["max_apply_attempts"]})
+                WHERE {apply_ready_sql("j")}
+                  AND (j.apply_status IS NULL OR j.apply_status = 'failed'{dry_run_ok})
+                  AND (j.apply_attempts IS NULL OR j.apply_attempts < ?)
                   AND j.fit_score >= ?
-                  AND j.application_url IS NOT NULL
-                  AND j.application_url != ''
-                  AND (j.eligibility IS NULL OR j.eligibility = 'eligible')
                   {max_score_filter}
                   AND {site_filter}
                   AND {url_filter}
@@ -1581,9 +1608,11 @@ def acquire_job(target_url: str | None = None,
                         AND j2.url != j.url
                         AND j2.apply_status IN ('applied', 'in_progress', 'needs_human')
                   )
-                ORDER BY j.fit_score DESC, j.discovered_at DESC, j.url
+                ORDER BY {ats_order}j.fit_score DESC, j.discovered_at DESC, j.url
                 LIMIT 100
-            """, (min_score, *company_excl_params, *age_params)).fetchall()
+            """, (config.DEFAULTS["max_apply_attempts"], min_score, *max_score_params,
+                  *blocked_sites, *blocked_patterns,
+                  *company_excl_params, *age_params)).fetchall()
 
             # Build in-flight buckets once, reuse for every candidate.
             # Use resolve_company_key so Greenhouse/Workday jobs (NULL company,
@@ -1631,10 +1660,17 @@ def acquire_job(target_url: str | None = None,
                 ),
             )
 
-            # Pick first candidate whose company is under cap AND ATS lane is free.
+            # Pick first candidate whose company is under cap AND ATS lane is free
+            # AND whose package passes the pre-submit check (Fix 8).
+            from applypilot.scoring.presubmit import presubmit_ok
             row = None
             for cand in candidates:
                 if over_cap(dict(cand)):
+                    continue
+                ok, reasons = presubmit_ok(conn, dict(cand))
+                if not ok:
+                    logger.info("acquire_job: refusing %s, pre-submit check failed: %s",
+                                (cand["title"] or "")[:50], "; ".join(reasons))
                     continue
                 ats = detect_ats(cand["application_url"] or cand["url"] or "")
                 if ats is not None and ats in active_ats:
@@ -1647,6 +1683,25 @@ def acquire_job(target_url: str | None = None,
                     "acquire_job: all %d candidates blocked (ATS lanes=%s, cap-blocked companies present)",
                     len(candidates), active_ats,
                 )
+
+        if row and not dry_run:
+            # Daily cap on live submissions; in-flight live applies count too.
+            from applypilot import daily_cap
+            in_flight = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE apply_status = 'in_progress'").fetchone()[0]
+            if daily_cap.submissions_today(conn) + in_flight >= daily_cap.cap():
+                logger.info("acquire_job: daily cap of %d live submissions reached", daily_cap.cap())
+                row = None
+
+        if row and target_url:
+            # An explicitly targeted job is checked too: a failing package is
+            # never handed to the apply agent (Fix 8).
+            from applypilot.scoring.presubmit import presubmit_ok
+            ok, reasons = presubmit_ok(conn, dict(row))
+            if not ok:
+                logger.warning("acquire_job: refusing %s, pre-submit check failed: %s",
+                               (row["title"] or "")[:50], "; ".join(reasons))
+                row = None
 
         if not row:
             conn.rollback()
@@ -1759,6 +1814,21 @@ def mark_result(url: str, status: str, error: str | None = None,
     _db_retry_commit(conn)
 
 
+def mark_dry_run(url: str, duration_ms: int | None = None) -> None:
+    """Record a completed dry run. Nothing was submitted, so the job is NOT
+    applied: it returns to ready_to_apply with apply_status 'dry_run'."""
+    conn = get_connection()
+    _db_retry_execute(conn, """
+        UPDATE jobs SET apply_status = 'dry_run', agent_id = NULL,
+                       apply_duration_ms = ?, apply_error = NULL
+        WHERE url = ?
+    """, (duration_ms, url))
+    transition_state(conn, url, "ready_to_apply",
+                     reason="dry run completed; nothing submitted",
+                     metadata={"duration_ms": duration_ms}, force=True)
+    _db_retry_commit(conn)
+
+
 def release_lock(url: str) -> None:
     """Release the in_progress lock and revert state from applying back to ready_to_apply."""
     conn = get_connection()
@@ -1783,9 +1853,8 @@ def gen_prompt(target_url: str, min_score: int | None = None, max_score: int | N
     Returns:
         Path to the generated prompt file, or None if no job found.
     """
-    from applypilot import config as _cfg
     if min_score is None:
-        min_score = _cfg.DEFAULTS["min_score"]
+        min_score = configured_min_score()
     job = acquire_job(target_url=target_url, min_score=min_score, max_score=max_score,
                       worker_id=worker_id)
     if not job:
@@ -1968,7 +2037,7 @@ def _activate_agent_tab(port: int, timeout: float = 20.0) -> None:
 
 
 def run_job(job: dict, port: int, worker_id: int = 0,
-            model: str = "sonnet", dry_run: bool = False,
+            model: str = "sonnet", dry_run: bool = True,
             skip_tab_reset: bool = False,
             extra_context: str | None = None) -> tuple[str, int, list[dict]]:
     """Spawn a Claude Code session for one job application.
@@ -2063,7 +2132,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
 
     # Build claude command
     cmd = [
-        "claude",
+        claude_executable(),
         "--model", model,
         "-p",
         "--mcp-config", str(mcp_config_path),
@@ -2082,20 +2151,15 @@ def run_job(job: dict, port: int, worker_id: int = 0,
             "mcp__gmail__list_email_labels", "mcp__gmail__create_filter",
             "mcp__gmail__list_filters", "mcp__gmail__get_filter",
             "mcp__gmail__delete_filter",
+            *(dry_run_blocked_tools if dry_run else ()),
         ]),
         "--output-format", "stream-json",
         "--verbose", "-",
     ]
 
-    env = os.environ.copy()
-    env.pop("CLAUDECODE", None)
-    env.pop("CLAUDE_CODE_ENTRYPOINT", None)
-    # Remove ANTHROPIC_API_KEY so the subprocess uses the user's Max plan
-    # login instead of API billing. The key is loaded by config.load_env()
-    # for the Gemini/OpenAI LLM fallback chain but must NOT leak into the
-    # Claude Code subprocess — it would override interactive auth and hit
-    # "credit balance is too low" on an unfunded API account.
-    env.pop("ANTHROPIC_API_KEY", None)
+    # Subscription billing only: strip ANTHROPIC_API_KEY and every other
+    # variable that would switch Claude Code to API or cloud billing.
+    env = claude_subprocess_env()
 
     # worker_dir was wiped+recreated above, before build_prompt populated it.
     worker_dir = config.APPLY_WORKER_DIR / f"worker-{worker_id}"

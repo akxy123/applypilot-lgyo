@@ -5,8 +5,8 @@ postings. All personal data (name, skills, achievements) comes from the user's
 profile at runtime. No hardcoded personal information.
 """
 
-import hashlib
 import logging
+import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -15,10 +15,14 @@ from datetime import datetime, timezone
 from applypilot.config import COVER_LETTER_DIR, RESUME_PATH, load_profile
 from applypilot.database import get_connection, transition_state, write_with_retry
 from applypilot.llm import get_client
+from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
+from applypilot.scoring.qualifications import qualification_errors, qualifications_prompt_block
+from applypilot.scoring.skills_allowlist import load_allowlist
 from applypilot.scoring.validator import (
     sanitize_text,
     validate_cover_letter,
 )
+from applypilot.settings import min_score as configured_min_score
 
 log = logging.getLogger(__name__)
 
@@ -33,18 +37,14 @@ def _build_cover_letter_prompt(profile: dict) -> str:
     All personal data, skills, and sign-off name come from the profile.
     """
     personal = profile.get("personal", {})
-    boundary = profile.get("skills_boundary", {})
     resume_facts = profile.get("resume_facts", {})
 
     # Preferred name for the sign-off (falls back to full name)
     sign_off_name = personal.get("preferred_name") or personal.get("full_name", "")
 
-    # Flatten all allowed skills
-    all_skills: list[str] = []
-    for items in boundary.values():
-        if isinstance(items, list):
-            all_skills.extend(items)
-    skills_str = ", ".join(all_skills) if all_skills else "the tools listed in the resume"
+    # Allowed tools = the skills allowlist (same source as the resume).
+    allowed, _source = load_allowlist(profile)
+    skills_str = ", ".join(allowed.values()) if allowed else "the tools listed in the resume"
 
     # Real metrics from resume_facts
     real_metrics = resume_facts.get("real_metrics", [])
@@ -68,7 +68,7 @@ PARAGRAPH 1 — HOOK (4-6 sentences, ~80 words): Open with a specific thing YOU 
 PARAGRAPH 2 — EVIDENCE (4-6 sentences, ~120 words): Pick 2 achievements from the resume that are MOST relevant to THIS job. For each, name the problem, the concrete action you took (specific tools, architecture decisions), and the quantified outcome. Use numbers. Frame each as solving their problem, not listing your accomplishments.{projects_hint}{metrics_hint}
 
 PARAGRAPH 3 — COMPANY FIT (3-4 sentences, ~70 words): Reference one specific thing about the company from the job description (a product, a technical challenge, a team structure). Connect it to your experience with a concrete parallel, not a generic nod. Show you've read the posting and that you've solved a similar shape of problem.
-If COMPANY is marked unknown, infer the employer from the job description. If the description doesn't name it either, write about the team's product and problem domain WITHOUT naming any company. NEVER treat the job board the listing came from (LinkedIn, Indeed, etc.) as the employer.
+The employer is exactly the COMPANY field. If COMPANY is unknown, do NOT name any company, not even one mentioned in the description: refer to the employer only as "your team" and write about the team's product and problem domain. NEVER treat a job board (Indeed, LinkedIn, Glassdoor, ZipRecruiter, Google Jobs) as the employer, and never mention any company other than the COMPANY field.
 
 PARAGRAPH 4 — CLOSE (2 sentences, ~30 words): Offer to go deeper on one or two SPECIFIC topics from your evidence paragraph, naming the actual system, migration, or metric. Write the offer in your own words; do not use stock closers ("Happy to walk through...", "I'd welcome the chance to discuss..."). Then sign off.
 
@@ -89,6 +89,8 @@ VOICE:
 - NEVER use "Also," to start a sentence. NEVER use "Furthermore," or "Additionally,".
 - Every sentence should contain either a number, a tool name, or a specific outcome. If it doesn't, cut it.
 - Read it out loud. If it sounds like a robot wrote it, rewrite it.
+- Keep the resume's order of jobs: never write "later" or "earlier" unless the dates support it.
+- Never add a plan, target, count or timeframe that is not in the resume (no "first 90 days").
 
 ADDITIONAL BANNED PHRASES:
 "This demonstrates", "This reflects", "This showcases", "This shows",
@@ -100,6 +102,7 @@ ADDITIONAL BANNED PHRASES:
 "resonate" (any form), "align with" (any form: aligns with, aligned with)
 
 FABRICATION = INSTANT REJECTION:
+{qualifications_prompt_block(profile)}
 The candidate's real tools are ONLY: {skills_str}.
 Do NOT mention ANY tool not in this list. If the job asks for tools not listed, talk about the work you did, not the tools.
 
@@ -110,8 +113,30 @@ Output ONLY the letter. Start with "Dear Hiring Manager," end with the name."""
 
 # ── Core Generation ──────────────────────────────────────────────────────
 
+# A line that starts with "Dear" (optionally after spaces or markdown marks).
+_SALUTATION_LINE = re.compile(r"^[ \t*_#>]*(dear\b)", re.IGNORECASE | re.MULTILINE)
+_MAX_PREAMBLE_CHARS = 400
+
+
+def _strip_preamble(text: str) -> str:
+    """Drop LLM meta-commentary before the salutation, e.g.
+    "Here is the cover letter:" followed by "Dear Hiring Manager, ...".
+
+    Ported from Pickle-Pixel/ApplyPilot@def1776. Unlike the original's
+    ``text.find("dear")``, this only cuts at a line that *starts* with "Dear"
+    (so "endearing" mid-letter can't truncate it), and only when the text
+    before it is short, so a letter whose salutation is simply missing is
+    left alone for the validator to reject.
+    """
+    m = _SALUTATION_LINE.search(text)
+    if not m or m.start() > _MAX_PREAMBLE_CHARS or not text[:m.start()].strip():
+        return text
+    return text[m.start(1):]
+
+
+
 def generate_cover_letter(
-    resume_text: str, job: dict, profile: dict, max_retries: int = 3
+    resume_text: str, job: dict, profile: dict, max_retries: int = 1
 ) -> tuple[str, dict]:
     """Generate a cover letter with fresh context on each retry + auto-sanitize.
 
@@ -122,36 +147,48 @@ def generate_cover_letter(
         resume_text: The candidate's resume text (base or tailored).
         job: Job dict with title, site, company, location, full_description.
         profile: User profile dict.
-        max_retries: Maximum retry attempts.
+        max_retries: Retries on the stage model (default 1: two sonnet attempts),
+            followed by one opus attempt when escalation is allowed (Fix 13).
 
     Returns:
         (letter, validation) — the best attempt and its validate_cover_letter
-        verdict. Callers must check validation["passed"] before shipping.
+        verdict. Callers must check validation["passed"] before shipping;
+        validation["manual_review"] is True when every model failed.
     """
-    from applypilot.scoring.tailor import display_company
+    from applypilot.scoring.tailor import UNKNOWN_COMPANY_FIELD, display_company
 
+    # One isolated call per posting: only this job's own text is sent.
     company = display_company(job)
     job_text = (
         f"TITLE: {job['title']}\n"
-        f"COMPANY: {company or 'unknown (aggregator listing; employer may be named in the description)'}\n"
+        f"COMPANY: {company or UNKNOWN_COMPANY_FIELD}\n"
         f"LOCATION: {job.get('location', 'N/A')}\n\n"
         f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
     )
 
-    avoid_notes: list[str] = []
-    letter = ""
-    validation: dict = {"passed": False, "errors": ["no attempts"], "warnings": []}
-    client = get_client(quality=True)
-    cl_prompt_base = _build_cover_letter_prompt(profile)
+    # Design roles cite the single best-matching real case study (Fix 10).
+    from applypilot.scoring.design_roles import (
+        best_case_study,
+        case_study_errors,
+        case_study_prompt,
+        is_design_role,
+    )
+    study = best_case_study(job, profile) if is_design_role(job) else None
+    if study:
+        job_text += "\n\n" + case_study_prompt(study)
 
-    for attempt in range(max_retries + 1):
-        # Fresh conversation every attempt
+    avoid_notes: list[str] = []
+    cl_prompt_base = _build_cover_letter_prompt(profile)
+    result = {"letter": "", "validation": {"passed": False, "errors": ["no attempts"], "warnings": []}}
+
+    def attempt(model: str | None) -> bool:
+        """One generation + review (validation). Fresh conversation each time."""
+        client = get_client(quality=True, stage="cover", model=model)
         prompt = cl_prompt_base
         if avoid_notes:
             prompt += "\n\n## AVOID THESE ISSUES:\n" + "\n".join(
                 f"- {n}" for n in avoid_notes[-5:]
             )
-
         messages = [
             {"role": "system", "content": prompt},
             {"role": "user", "content": (
@@ -160,13 +197,20 @@ def generate_cover_letter(
                 "Write the cover letter:"
             )},
         ]
-
         letter = client.chat(messages, max_tokens=8192, temperature=0.7)
         letter = sanitize_text(letter)  # auto-fix em dashes, smart quotes
+        letter = _strip_preamble(letter)  # "Here is the letter:" before "Dear ..."
 
-        validation = validate_cover_letter(letter)
+        validation = validate_cover_letter(letter, company, resume_text)
+        # Years and education must not exceed the candidate's real values (Fix 6).
+        qual_errors = qualification_errors(letter, profile, resume_text)
+        qual_errors += case_study_errors(letter, study, profile)
+        if qual_errors:
+            validation = dict(validation, passed=False,
+                              errors=list(validation["errors"]) + qual_errors)
+        result["letter"], result["validation"] = letter, validation
         if validation["passed"]:
-            return letter, validation
+            return True
 
         avoid_notes.extend(validation["errors"])
         # The model chronically undershoots length; a generic "too short"
@@ -179,12 +223,30 @@ def generate_cover_letter(
                 "paragraph to ~120 words with additional concrete details, tools, "
                 "and numbers from the resume. Do not pad with filler."
             )
-        log.debug(
-            "Cover letter attempt %d/%d failed: %s",
-            attempt + 1, max_retries + 1, validation["errors"],
-        )
+        log.debug("Cover letter attempt failed (%s): %s", model or "default", validation["errors"])
+        return False
 
-    return letter, validation  # last attempt, validation["passed"] is False
+    from applypilot import escalation
+    from applypilot.scoring.tailor import _stage_model
+
+    base_model = _stage_model("cover", job)
+    for _ in range(max_retries + 1):
+        if attempt(base_model):
+            return result["letter"], result["validation"]
+
+    # Review failed on every stage-model attempt: escalate once (Fix 13).
+    if base_model is not None and job.get("url"):
+        from applypilot.database import get_connection
+        conn = get_connection()
+        reason = "; ".join(result["validation"].get("errors") or [])[:400] or "review failed"
+        esc_id = escalation.try_escalate(conn, job["url"], "cover", reason, base_model)
+        if esc_id is not None:
+            passed = attempt(escalation.ESCALATION_MODEL)
+            escalation.set_outcome(conn, esc_id, "passed" if passed else "failed")
+            if passed:
+                return result["letter"], dict(result["validation"], escalated=True)
+        result["validation"] = dict(result["validation"], manual_review=True)
+    return result["letter"], result["validation"]  # passed is False
 
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
@@ -194,17 +256,10 @@ def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str =
     from applypilot.scoring.tailor import _name_parts, _extract_keywords
     letter, validation = generate_cover_letter(resume_text, job, profile)
 
-    # Filename: FirstName_LastName_JobTitle_hash_CL.{ext} (Jobscan §3).
+    # Filename: FirstName_LastName_JobTitle_<posting id>_CL.{ext} (Jobscan §3).
+    # Keyed by posting ID, never by title (see package_id).
     first, last = _name_parts(profile)
-    safe_title = re.sub(r"[^\w\s-]", "", job.get("title") or "untitled")[:50].strip().replace(" ", "_")
-    url_hash = hashlib.md5(job["url"].encode()).hexdigest()[:8]
-    if first and last:
-        prefix = f"{first}_{last}_{safe_title}_{url_hash}"
-    elif first:
-        prefix = f"{first}_{safe_title}_{url_hash}"
-    else:
-        safe_site = re.sub(r"[^\w\s-]", "", job["site"])[:20].strip().replace(" ", "_")
-        prefix = f"{safe_site}_{safe_title}_{url_hash}"
+    prefix = package_prefix(job, first, last)
 
     if not validation["passed"]:
         # Don't ship a letter that failed validation. Keep the rejected draft
@@ -221,6 +276,7 @@ def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str =
             "title": job["title"],
             "site": job["site"],
             "error": f"validation failed: {reason}",
+            "manual_review": bool(validation.get("manual_review")),
         }
 
     cl_path = COVER_LETTER_DIR / f"{prefix}_CL.txt"
@@ -265,6 +321,7 @@ def _mark_cover_result(
     *,
     error: str | None = None,
     now: str | None = None,
+    manual_review: bool = False,
 ) -> None:
     """Persist one cover letter result and emit a state transition.
 
@@ -273,6 +330,22 @@ def _mark_cover_result(
     """
     if now is None:
         now = datetime.now(timezone.utc).isoformat()
+
+    if manual_review and not path:
+        # Failed review on sonnet and on the opus retry (or the opus cap was
+        # reached): park the job for the user (Fix 13).
+        from applypilot.escalation import send_to_manual_review
+        conn.execute("UPDATE jobs SET cover_attempts=COALESCE(cover_attempts,0)+1 WHERE url=?", (url,))
+        send_to_manual_review(conn, url, "cover", error or "cover letter failed review on every model")
+        return
+
+    if path:
+        other = path_owned_by_other_job(conn, url, path)
+        if other:
+            # Never let two postings share one letter (Fix 1).
+            log.error("Cover letter %s already belongs to another job; not storing it for %s",
+                      os.path.basename(path), url)
+            error, path = "cover letter file shared with another posting", None
 
     if path:
         conn.execute(
@@ -316,7 +389,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     from applypilot.config import DEFAULTS
     from applypilot.database import get_jobs_by_stage
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
 
     profile = load_profile()
     resume_text = RESUME_PATH.read_text(encoding="utf-8")
@@ -393,6 +466,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     results: list[dict] = []
     error_count = 0
 
+    from applypilot.claude_code import UsageLimitReached
+    limit_hit: UsageLimitReached | None = None
+
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {pool.submit(_cover_one_job, job, resume_text, profile, doc_format): job for job in jobs}
@@ -401,6 +477,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
                 completed += 1
                 try:
                     result = future.result()
+                except UsageLimitReached as e:
+                    limit_hit = e  # not this job's fault: leave it untouched and queued
+                    continue
                 except Exception as e:
                     result = {
                         "url": job["url"], "title": job.get("title") or "", "site": job["site"],
@@ -425,6 +504,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
                 status = "OK" if result.get("path") else "REJ"
                 log.info("%d/%d [%s] | %.1f jobs/min | %s", completed, len(jobs), status, rate * 60,
                          (result.get("title") or "")[:40])
+            except UsageLimitReached as e:
+                limit_hit = e  # stop: the remaining jobs stay queued
+                break
             except Exception as e:
                 result = {
                     "url": job["url"], "title": job.get("title") or "", "site": job["site"],
@@ -447,12 +529,17 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
             _mark_cover_result(
                 conn, r["url"], stored_path,
                 error=r.get("error"), now=now,
+                manual_review=bool(r.get("manual_review")),
             )
 
     try:
         write_with_retry(conn, _flush_cover_results, conn, results, now)
     except Exception as flush_err:
         log.exception("DB flush failed for cover letter batch: %s", flush_err)
+    if limit_hit is not None:
+        # Finished letters are saved; the stage (and the pipeline run) stops here.
+        log.error("Cover letters stopped: %s", limit_hit)
+        raise limit_hit
 
     elapsed = time.time() - t0
     rejected = sum(
@@ -461,6 +548,19 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     )
     log.info("Cover letters done in %.1fs: %d generated, %d rejected by validation, %d errors",
              elapsed, saved, rejected, error_count)
+
+    # Verify every finished package before apply can pick it up (Fix 8).
+    try:
+        from applypilot.scoring.presubmit import run_presubmit
+        checked = run_presubmit(conn, act=True)
+        failed = sum(1 for r in checked if not r.passed)
+        log.info("Pre-submit check: %d passed, %d failed (see presubmit_report.md)",
+                 len(checked) - failed, failed)
+        from applypilot.scoring.review_pack import write_review_pack
+        path, _ = write_review_pack(conn)
+        log.info("Read before applying: %s", path)
+    except Exception:
+        log.exception("Pre-submit check failed to run; apply re-checks each job before use")
 
     return {
         "generated": saved,

@@ -9,7 +9,6 @@ is always code-injected, never LLM-generated. Each retry starts a fresh conversa
 to avoid apologetic spirals.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -19,12 +18,23 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 from applypilot.config import RESUME_PATH, TAILORED_DIR, load_profile
-from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
+from applypilot.database import SCORER_VERSION, get_connection, get_jobs_by_stage, transition_state, write_with_retry
 from applypilot.llm import get_client
+from applypilot.scoring.header_title import header_title
+from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
+from applypilot.scoring.qualifications import qualification_errors, qualifications_prompt_block, role_title_errors
+from applypilot.scoring.skills_allowlist import (
+    ALLOWLIST_FILE_NAME,
+    allowed_skills_text,
+    enforce_allowlist,
+    load_allowlist,
+)
 from applypilot.scoring.validator import (
+    is_job_board,
     sanitize_text,
     validate_json_fields,
 )
+from applypilot.settings import min_score as configured_min_score
 
 log = logging.getLogger(__name__)
 
@@ -39,16 +49,15 @@ def _build_tailor_prompt(profile: dict) -> str:
     All skills boundaries, preserved entities, and formatting rules are
     derived from the profile -- nothing is hardcoded.
     """
-    boundary = profile.get("skills_boundary", {})
     resume_facts = profile.get("resume_facts", {})
 
-    # Format skills boundary for the prompt
-    skills_lines = []
-    for category, items in boundary.items():
-        if isinstance(items, list) and items:
-            label = category.replace("_", " ").title()
-            skills_lines.append(f"{label}: {', '.join(items)}")
-    skills_block = "\n".join(skills_lines)
+    # Skills come only from the allowlist (Fix 5); enforced again after generation.
+    allowed, _source = load_allowlist(profile)
+    skills_block = (
+        "Choose ONLY from this list. Select the most relevant and reorder them; "
+        "never add a skill, tool or language that is not listed, even if the posting asks for it.\n"
+        + allowed_skills_text(allowed)
+    )
 
     # Preserved entities
     companies = resume_facts.get("preserved_companies", [])
@@ -62,6 +71,7 @@ def _build_tailor_prompt(profile: dict) -> str:
 
     education = profile.get("experience", {})
     education_level = education.get("education_level", "")
+    qualifications_block = qualifications_prompt_block(profile)
 
     return f"""You are a senior technical recruiter rewriting a resume to get this person an interview.
 
@@ -76,7 +86,7 @@ Take the base resume and job description. Return a tailored resume as a JSON obj
 ## SKILLS BOUNDARY (real skills only):
 {skills_block}
 
-You MAY add 2-3 closely related tools (Kubernetes if Docker, Terraform if AWS, Redis if PostgreSQL). No unrelated languages/frameworks.
+Do NOT add any skill that is not in the list above, even a closely related one; anything else is removed automatically.
 
 ## TAILORING RULES:
 
@@ -102,9 +112,12 @@ EDUCATION: Copy every school from the ORIGINAL RESUME's education section — on
 - No em dashes. Use commas, periods, or hyphens.
 
 ## HARD RULES:
+{qualifications_block}
 - Do NOT invent work, companies, degrees, or certifications
 - Do NOT change real numbers ({metrics_str})
 - Preserved companies: {companies_str} -- names stay as-is
+- Job titles and dates: copy each exactly as the original has it. Never shorten or rename a title,
+  and keep every paid or founder role under experience, not under projects.
 - Preserved school: {school}
 - Must fit 1 page.
 
@@ -115,15 +128,11 @@ EDUCATION: Copy every school from the ORIGINAL RESUME's education section — on
 
 def _build_judge_prompt(profile: dict) -> str:
     """Build the LLM judge prompt from the user's profile."""
-    boundary = profile.get("skills_boundary", {})
     resume_facts = profile.get("resume_facts", {})
 
-    # Flatten allowed skills for the judge
-    all_skills: list[str] = []
-    for items in boundary.values():
-        if isinstance(items, list):
-            all_skills.extend(items)
-    skills_str = ", ".join(all_skills) if all_skills else "N/A"
+    # The judge sees the same allowlist the tailor was given.
+    allowed, _source = load_allowlist(profile)
+    skills_str = allowed_skills_text(allowed)
 
     real_metrics = resume_facts.get("real_metrics", [])
     metrics_str = ", ".join(real_metrics) if real_metrics else "N/A"
@@ -159,14 +168,12 @@ ISSUES: (list any problems, or "none")
 - Reordering anything
 - Changing the title or summary completely
 
-## TOLERANCE RULE:
-The goal is to get interviews, not to be a perfect fact-checker. Allow up to 3 minor stretches per resume:
-- Adding a closely related tool the candidate could realistically know is a MINOR STRETCH, not fabrication.
-- Reframing a metric with slightly different wording is a MINOR STRETCH.
-- Adding any LEARNABLE skill given their existing stack is a MINOR STRETCH.
-- Only FAIL if there are MAJOR lies: completely invented projects, fake companies, fake degrees, wildly inflated numbers, or skills from a completely different domain.
+## ZERO FABRICATION:
+There is no tolerance for stretches. FAIL for ANY item in the fabrication list, however small:
+a single added tool or skill, a single number not in the original, a rounded-up figure or year
+count, or a degree, certification or employer that is not in the original.
 
-Be strict about major lies. Be lenient about minor stretches and learnable skills. Do not fail for style, tone, or restructuring."""
+Do not fail for style, tone, wording or restructuring of real content."""
 
 
 # ── JSON Extraction ───────────────────────────────────────────────────────
@@ -216,7 +223,66 @@ def extract_json(raw: str) -> dict:
 
 # ── Resume Assembly (profile-driven header) ──────────────────────────────
 
-def assemble_resume_text(data: dict, profile: dict) -> str:
+def format_phone(phone: str) -> str:
+    """A ten-digit North American number as 555-010-0100; anything else unchanged."""
+    digits = re.sub(r"\D", "", str(phone or ""))
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    if len(digits) != 10 or re.search(r"[A-Za-z+]", str(phone)) and not str(phone).startswith("+1"):
+        return str(phone)
+    return f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
+
+
+def _as_text(value) -> str:
+    """Render a model-supplied value as plain text, never as a Python repr.
+
+    Models return skills as "A, B", as ["A", "B"], or as nested dicts. Lists
+    are comma-joined and dicts become "key: value" pairs, so output never
+    contains brackets, quotes, None or null.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple, set)):
+        parts = [_as_text(v) for v in value]
+        return ", ".join(p for p in parts if p)
+    if isinstance(value, dict):
+        parts = [f"{k}: {_as_text(v)}" for k, v in value.items() if _as_text(v)]
+        return "; ".join(parts)
+    text = str(value).strip()
+    return "" if text.lower() in ("none", "null") else text
+
+
+def _skills_lines(skills) -> list[str]:
+    """One "Category: a, b, c" line per category, whatever shape the model used."""
+    lines: list[str] = []
+    if isinstance(skills, dict):
+        for cat, val in skills.items():
+            text = _as_text(val)
+            if text:
+                lines.append(f"{cat}: {sanitize_text(text)}")
+    elif isinstance(skills, (list, tuple)):
+        flat: list[str] = []
+        for item in skills:
+            if isinstance(item, dict) and ("name" in item or "keywords" in item):
+                kw = _as_text(item.get("keywords"))
+                name = _as_text(item.get("name"))
+                if name and kw:
+                    lines.append(f"{name}: {sanitize_text(kw)}")
+                elif name or kw:
+                    flat.append(name or kw)
+            else:
+                text = _as_text(item)
+                if text:
+                    flat.append(text)
+        if flat:
+            lines.append(sanitize_text(", ".join(flat)))
+    elif skills:
+        lines.append(sanitize_text(_as_text(skills)))
+    return lines
+
+
+def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
+                         header_mode: str | None = None) -> str:
     """Convert JSON resume data to formatted plain text.
 
     Header (name, location, contact) is ALWAYS code-injected from the profile,
@@ -225,6 +291,9 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
     Args:
         data: Parsed JSON resume from the LLM.
         profile: User profile dict from load_profile().
+        job: The posting. When given, the header title is chosen by code
+            (header_title(), settings resume.header_title), never the model.
+        header_mode: Override for settings resume.header_title.
 
     Returns:
         Formatted resume text.
@@ -234,7 +303,10 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
 
     # Header -- always code-injected from profile
     lines.append(personal.get("full_name", ""))
-    lines.append(sanitize_text(data.get("title", "Software Engineer")))
+    if job is not None:
+        lines.append(sanitize_text(header_title(job, profile, header_mode)))
+    else:
+        lines.append(sanitize_text(_as_text(data.get("title", "Software Engineer"))))
 
     # Location from search config or profile -- leave blank if not available
     # The location line is optional; the original used a hardcoded city.
@@ -245,45 +317,48 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
     if personal.get("email"):
         contact_parts.append(personal["email"])
     if personal.get("phone"):
-        contact_parts.append(personal["phone"])
+        contact_parts.append(format_phone(personal["phone"]))
     if personal.get("github_url"):
         contact_parts.append(personal["github_url"])
     if personal.get("linkedin_url"):
         contact_parts.append(personal["linkedin_url"])
+    if job is not None and personal.get("portfolio_url"):
+        from applypilot.scoring.design_roles import is_design_role
+        if is_design_role(job):
+            contact_parts.append(personal["portfolio_url"])
     if contact_parts:
         lines.append(" | ".join(contact_parts))
     lines.append("")
 
     # Summary
     lines.append("SUMMARY")
-    lines.append(sanitize_text(data["summary"]))
+    lines.append(sanitize_text(_as_text(data["summary"])))
     lines.append("")
 
     # Technical Skills
     lines.append("TECHNICAL SKILLS")
-    if isinstance(data["skills"], dict):
-        for cat, val in data["skills"].items():
-            lines.append(f"{cat}: {sanitize_text(str(val))}")
+    lines.extend(_skills_lines(data["skills"]))
     lines.append("")
 
     # Experience
     lines.append("EXPERIENCE")
-    for entry in data.get("experience", []):
-        lines.append(sanitize_text(entry.get("header", "")))
+    for entry in data.get("experience") or []:
+        lines.append(sanitize_text(_as_text(entry.get("header", ""))))
         if entry.get("subtitle"):
-            lines.append(sanitize_text(entry["subtitle"]))
+            lines.append(sanitize_text(_as_text(entry["subtitle"])))
         for b in entry.get("bullets", []):
-            lines.append(f"- {sanitize_text(b)}")
+            lines.append(f"- {sanitize_text(_as_text(b))}")
         lines.append("")
 
-    # Projects
-    lines.append("PROJECTS")
-    for entry in data.get("projects", []):
-        lines.append(sanitize_text(entry.get("header", "")))
+    # Projects (no heading when there are none: an empty section is junk)
+    if data.get("projects"):
+        lines.append("PROJECTS")
+    for entry in data.get("projects") or []:
+        lines.append(sanitize_text(_as_text(entry.get("header", ""))))
         if entry.get("subtitle"):
-            lines.append(sanitize_text(entry["subtitle"]))
+            lines.append(sanitize_text(_as_text(entry["subtitle"])))
         for b in entry.get("bullets", []):
-            lines.append(f"- {sanitize_text(b)}")
+            lines.append(f"- {sanitize_text(_as_text(b))}")
         lines.append("")
 
     # Education — render structured entries as blank-line-separated 1-3 line
@@ -296,23 +371,23 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
         blocks: list[str] = []
         for item in edu:
             if not isinstance(item, dict):
-                text = sanitize_text(str(item)).strip()
+                text = sanitize_text(_as_text(item)).strip()
                 if text:
                     blocks.append(text)
                 continue
             block: list[str] = []
-            institution = sanitize_text(str(item.get("institution", ""))).strip()
+            institution = sanitize_text(_as_text(item.get("institution", ""))).strip()
             if institution:
                 block.append(institution)
             # Degree + field on one line ("Degree, Field" or just one of them).
             degree_bits = [
-                sanitize_text(str(item.get(k, ""))).strip()
+                sanitize_text(_as_text(item.get(k, ""))).strip()
                 for k in ("degree", "area", "field", "studyType")
             ]
             degree_line = ", ".join(b for b in degree_bits if b)
             if degree_line:
                 block.append(degree_line)
-            dates = sanitize_text(str(item.get("dates", ""))).strip()
+            dates = sanitize_text(_as_text(item.get("dates", ""))).strip()
             if dates:
                 block.append(dates)
             if block:
@@ -320,7 +395,7 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
         # Blank line between entries so the parser treats each as its own block.
         lines.append("\n\n".join(blocks))
     else:
-        lines.append(sanitize_text(str(edu)))
+        lines.append(sanitize_text(_as_text(edu)))
 
     return "\n".join(lines)
 
@@ -328,7 +403,8 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
 # ── LLM Judge ────────────────────────────────────────────────────────────
 
 def judge_tailored_resume(
-    original_text: str, tailored_text: str, job_title: str, profile: dict
+    original_text: str, tailored_text: str, job_title: str, profile: dict,
+    model: str | None = None,
 ) -> dict:
     """LLM judge layer: catches subtle fabrication that programmatic checks miss.
 
@@ -353,7 +429,7 @@ def judge_tailored_resume(
         )},
     ]
 
-    client = get_client()  # judge uses fast model (binary evaluation)
+    client = get_client(stage="review", model=model)  # judge = review step
     response = client.chat(messages, max_tokens=4096, temperature=0.1)
 
     passed = "VERDICT: PASS" in response.upper()
@@ -372,112 +448,147 @@ def judge_tailored_resume(
 
 # ── Core Tailoring ───────────────────────────────────────────────────────
 
+def _stage_model(stage: str, job: dict | None = None) -> str | None:
+    """Model for this job's generation: an escalated override, else the stage model."""
+    from applypilot.llm import provider
+    if provider() != "claude-code":
+        return None  # API providers have no plan models; never escalated
+    if job and job.get("gen_model"):
+        return str(job["gen_model"])
+    from applypilot.claude_code import model_for
+    return model_for(stage)
+
+
 def tailor_resume(
-    resume_text: str, job: dict, profile: dict, max_retries: int = 2
+    resume_text: str, job: dict, profile: dict, max_retries: int = 1, conn=None,
 ) -> tuple[str, dict]:
-    """Generate a tailored resume via JSON output + fresh context on each retry.
+    """Generate a tailored resume: JSON output, fresh context on every attempt.
 
-    Key design choices:
-    - LLM returns structured JSON, code assembles the text (no header leaks)
-    - Each retry starts a FRESH conversation (no apologetic spiral)
-    - Issues from previous attempts are noted in the system prompt
-    - Em dashes and smart quotes are auto-fixed, not rejected
-    - First attempt skips LLM judge if programmatic validation passes clean
-    - Final attempt accepts validation-passing resumes even if judge disagrees
-
-    Args:
-        resume_text: Base resume text.
-        job: Job dict with title, site, location, full_description.
-        profile: User profile dict.
-        max_retries: Maximum retry attempts.
+    - The model returns structured JSON; code assembles the text.
+    - Every attempt is a fresh conversation; earlier issues are noted.
+    - Each attempt passes the review step: field validation, the skills
+      allowlist, verbatim qualifications, and the LLM judge. A judge FAIL is a
+      failure.
+    - Escalation (Fix 13): after ``max_retries + 1`` failed attempts on the
+      stage model (default 2 on sonnet), one attempt on opus if the daily
+      opus cap allows; if that fails too, status is "manual_review".
 
     Returns:
-        (tailored_text, report) where report contains validation details.
+        (tailored_text, report). report["status"] is "approved",
+        "failed_validation" (no allowlist) or "manual_review".
     """
+    from applypilot import escalation
+
     company = display_company(job)
     job_text = (
         f"TITLE: {job['title']}\n"
-        f"COMPANY: {company or 'unknown (aggregator listing; employer may be named in the description)'}\n"
+        f"COMPANY: {company or UNKNOWN_COMPANY_FIELD}\n"
         f"LOCATION: {job.get('location', 'N/A')}\n\n"
         f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
     )
 
-    report: dict = {"attempts": 0, "validator": None, "judge": None, "status": "pending"}
+    report: dict = {"attempts": 0, "validator": None, "judge": None, "status": "pending",
+                    "models": []}
     avoid_notes: list[str] = []
-    tailored = ""
-    client = get_client(quality=True)
     tailor_prompt_base = _build_tailor_prompt(profile)
+    allowed, _source = load_allowlist(profile)
+    if not allowed:
+        # Without an allowlist no skill may be listed, and a resume without a
+        # skills section fails validation: stop before spending a model call.
+        msg = (f"No skills allowlist: create {ALLOWLIST_FILE_NAME} (or profile "
+               "skills_boundary) before tailoring.")
+        log.error(msg)
+        report["validator"] = {"passed": False, "errors": [msg], "warnings": []}
+        report["status"] = "failed_validation"
+        return "", report
 
-    for attempt in range(max_retries + 1):
-        report["attempts"] = attempt + 1
+    state = {"tailored": "", "errors": []}
 
-        # Fresh conversation every attempt
+    def attempt(model: str | None) -> bool:
+        """One generation + review. True when it passes."""
+        report["attempts"] += 1
+        report["models"].append(model or "default")
+        client = get_client(quality=True, stage="tailor", model=model)
         prompt = tailor_prompt_base
         if avoid_notes:
             prompt += "\n\n## AVOID THESE ISSUES (from previous attempt):\n" + "\n".join(
                 f"- {n}" for n in avoid_notes[-5:]
             )
-
         messages = [
             {"role": "system", "content": prompt},
             {"role": "user", "content": f"ORIGINAL RESUME:\n{resume_text}\n\n---\n\nTARGET JOB:\n{job_text}\n\nReturn the JSON:"},
         ]
-
         raw = client.chat(messages, max_tokens=16384, temperature=0.4)
-
-        # Parse JSON from response
         try:
             data = extract_json(raw)
         except ValueError:
+            state["errors"] = ["Output was not valid JSON."]
             avoid_notes.append("Output was not valid JSON. Return ONLY a JSON object, nothing else.")
-            continue
+            return False
 
-        # Layer 1: Validate JSON fields
+        # Skills may only come from the allowlist: drop anything else (Fix 5).
+        if isinstance(data, dict) and "skills" in data:
+            data["skills"], dropped = enforce_allowlist(data["skills"], allowed)
+            report["skills_dropped"] = dropped  # this attempt's drops
+            if dropped:
+                log.info("Dropped %d skill(s) not on the allowlist for %s: %s",
+                         len(dropped), (job.get("title") or "")[:40], ", ".join(dropped))
+
         validation = validate_json_fields(data, profile)
         report["validator"] = validation
-
         if not validation["passed"]:
+            state["errors"] = list(validation["errors"])
             avoid_notes.extend(validation["errors"])
-            if attempt < max_retries:
-                continue
-            # Last attempt -- assemble whatever we got
-            tailored = assemble_resume_text(data, profile)
-            report["status"] = "failed_validation"
-            return tailored, report
+            if isinstance(data, dict):
+                state["tailored"] = assemble_resume_text(data, profile, job)
+            return False
 
-        # Assemble text (header injected by code, em dashes auto-fixed)
-        tailored = assemble_resume_text(data, profile)
+        tailored = assemble_resume_text(data, profile, job)
+        state["tailored"] = tailored
 
-        # Layer 2: LLM judge — skip on first clean pass to save an LLM call
-        is_clean = not validation.get("warnings")
-        is_last = attempt >= max_retries
+        # Years and education must not exceed the candidate's real values (Fix 6).
+        qual_errors = qualification_errors(tailored, profile, resume_text)
+        qual_errors += role_title_errors(tailored, resume_text)
+        if qual_errors:
+            report["validator"] = {"passed": False, "errors": qual_errors,
+                                   "warnings": validation.get("warnings", [])}
+            state["errors"] = qual_errors
+            avoid_notes.extend(qual_errors)
+            return False
 
-        if attempt == 0 and is_clean:
-            # First attempt with zero warnings — trust programmatic validation
-            log.debug("Skipping judge on clean first attempt for %s", job.get("title", "")[:40])
-            report["judge"] = {"passed": True, "verdict": "SKIP", "issues": "none", "raw": "skipped (clean first pass)"}
-            report["status"] = "approved"
-            return tailored, report
-
+        # LLM judge (review step): every package is reviewed, including a clean
+        # first attempt, since field checks cannot see an invented claim.
         judge = judge_tailored_resume(resume_text, tailored, job.get("title", ""), profile)
         report["judge"] = judge
-
         if not judge["passed"]:
+            state["errors"] = [f"Judge rejected: {judge['issues']}"]
             avoid_notes.append(f"Judge rejected: {judge['issues']}")
-            if is_last:
-                # Final attempt: accept if validation passed (judge is advisory)
-                log.warning("Judge failed on final attempt for %s, accepting anyway (validation passed)",
-                           job.get("title", "")[:40])
+            return False
+        return True
+
+    base_model = _stage_model("tailor", job)
+    for _ in range(max_retries + 1):
+        if attempt(base_model):
+            report["status"] = "approved"
+            return state["tailored"], report
+
+    # Review failed on every stage-model attempt: escalate once, else manual review.
+    reason = "; ".join(state["errors"])[:400] or "review failed"
+    if base_model is not None:
+        from applypilot.database import get_connection
+        conn = conn or get_connection()
+        esc_id = escalation.try_escalate(conn, job["url"], "tailor", reason, base_model)
+        if esc_id is not None:
+            report["escalated"] = True
+            passed = attempt(escalation.ESCALATION_MODEL)
+            escalation.set_outcome(conn, esc_id, "passed" if passed else "failed")
+            if passed:
                 report["status"] = "approved"
-                return tailored, report
-            continue
-
-        # Both passed
-        report["status"] = "approved"
-        return tailored, report
-
-    report["status"] = "exhausted_retries"
-    return tailored, report
+                return state["tailored"], report
+            reason = "; ".join(state["errors"])[:400] or reason
+    report["status"] = "manual_review"
+    report["manual_reason"] = reason
+    return state["tailored"], report
 
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
@@ -551,9 +662,15 @@ def display_company(job: dict) -> str:
     ``resolve_company_key``.
     """
     company = (job.get("company") or "").strip()
-    if company:
+    if company and not is_job_board(company):
         return company
-    return resolve_company_key(job) or ""
+    key = resolve_company_key(job) or ""
+    return "" if is_job_board(key) else key
+
+
+UNKNOWN_COMPANY_FIELD = (
+    'unknown. Do not name any company; refer to the employer only as "your team".'
+)
 
 
 def _name_parts(profile: dict) -> tuple[str, str]:
@@ -610,18 +727,11 @@ def _tailor_one_job(job: dict, resume_text: str, profile: dict, doc_format: str 
     """Tailor resume for a single job. Safe to call from multiple threads."""
     tailored, report = tailor_resume(resume_text, job, profile)
 
-    # Filename: FirstName_LastName_JobTitle_hash.docx per Jobscan §3.
-    # Hash retains uniqueness since the same title may recur across employers.
+    # Filename: FirstName_LastName_JobTitle_<posting id> per Jobscan §3.
+    # The posting ID (from the URL) is the identity; the title is cosmetic,
+    # since the same title recurs across employers.
     first, last = _name_parts(profile)
-    safe_title = re.sub(r"[^\w\s-]", "", job.get("title") or "untitled")[:50].strip().replace(" ", "_")
-    url_hash = hashlib.md5(job["url"].encode()).hexdigest()[:8]
-    if first and last:
-        prefix = f"{first}_{last}_{safe_title}_{url_hash}"
-    elif first:
-        prefix = f"{first}_{safe_title}_{url_hash}"
-    else:
-        safe_site = re.sub(r"[^\w\s-]", "", job["site"])[:20].strip().replace(" ", "_")
-        prefix = f"{safe_site}_{safe_title}_{url_hash}"
+    prefix = package_prefix(job, first, last)
 
     txt_path = TAILORED_DIR / f"{prefix}.txt"
     txt_path.write_text(tailored, encoding="utf-8")
@@ -696,12 +806,28 @@ def _mark_tailor_result(
     if now is None:
         now = datetime.now(timezone.utc).isoformat()
 
+    if status == "approved" and path_owned_by_other_job(conn, url, path):
+        # Never let two postings share one package (Fix 1).
+        log.error("Tailored file %s already belongs to another job; not storing it for %s",
+                  os.path.basename(path or ""), url)
+        status = "error"
+
+    if status == "manual_review":
+        # Review failed on sonnet and on the opus retry (or the opus cap was
+        # reached): park the job for the user (Fix 13).
+        from applypilot.escalation import send_to_manual_review
+        conn.execute("UPDATE jobs SET tailor_attempts = COALESCE(tailor_attempts, 0) + 1 "
+                     "WHERE url = ?", (url,))
+        send_to_manual_review(conn, url, "tailor", "tailored resume failed review on every model")
+        return
+
     if status == "approved":
         # Atomic: write path AND increment counter in one UPDATE.
         # transition_state fires after — if it raises (rare), path+count are
         # already written so state drift is recoverable via backfill.
         conn.execute(
             "UPDATE jobs SET tailored_resume_path=?, tailored_at=?, "
+            f"package_version={SCORER_VERSION}, "
             "tailor_attempts=COALESCE(tailor_attempts,0)+1 WHERE url=?",
             (path, now, url),
         )
@@ -741,7 +867,7 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     """
     from applypilot.config import DEFAULTS
     if min_score is None:
-        min_score = DEFAULTS["min_score"]
+        min_score = configured_min_score()
 
     profile = load_profile()
     resume_text = RESUME_PATH.read_text(encoding="utf-8")
@@ -811,6 +937,14 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
                  skipped_by_cap, cap)
     jobs = capped_jobs
 
+    # Daily cap on tailored packages (settings llm.daily_cap, local calendar day).
+    from applypilot import daily_cap
+    remaining = daily_cap.packages_remaining(conn)
+    if len(jobs) > remaining:
+        log.info("Daily cap: %d of %d tailored packages left today; tailoring %d of %d job(s).",
+                 remaining, daily_cap.cap(), remaining, len(jobs))
+        jobs = jobs[:remaining]
+
     conn.commit()  # Close read transaction before long LLM phase
 
     if not jobs:
@@ -822,7 +956,11 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     t0 = time.time()
     completed = 0
     results: list[dict] = []
-    stats: dict[str, int] = {"approved": 0, "failed_validation": 0, "failed_judge": 0, "error": 0}
+    stats: dict[str, int] = {"approved": 0, "failed_validation": 0, "failed_judge": 0,
+                             "manual_review": 0, "error": 0}
+
+    from applypilot.claude_code import UsageLimitReached
+    limit_hit: UsageLimitReached | None = None
 
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -832,6 +970,9 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
                 completed += 1
                 try:
                     result = future.result()
+                except UsageLimitReached as e:
+                    limit_hit = e  # not this job's fault: leave it untouched and queued
+                    continue
                 except Exception as e:
                     result = {
                         "url": job["url"], "title": job["title"], "site": job["site"],
@@ -854,6 +995,9 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
             completed += 1
             try:
                 result = _tailor_one_job(job, resume_text, profile, doc_format)
+            except UsageLimitReached as e:
+                limit_hit = e  # stop: the remaining jobs stay queued
+                break
             except Exception as e:
                 result = {
                     "url": job["url"], "title": job.get("title") or "", "site": job["site"],
@@ -891,20 +1035,25 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
         write_with_retry(conn, _flush_tailor_results, conn, results, now)
     except Exception as flush_err:
         log.exception("DB flush failed for tailor batch: %s", flush_err)
+    if limit_hit is not None:
+        # Finished jobs are saved; the stage (and the pipeline run) stops here.
+        log.error("Tailoring stopped: %s", limit_hit)
+        raise limit_hit
 
     elapsed = time.time() - t0
     log.info(
-        "Tailoring done in %.1fs: %d approved, %d failed_validation, %d failed_judge, %d errors",
+        "Tailoring done in %.1fs: %d approved, %d failed_validation, %d manual_review, %d errors",
         elapsed,
         stats.get("approved", 0),
         stats.get("failed_validation", 0),
-        stats.get("failed_judge", 0),
+        stats.get("manual_review", 0),
         stats.get("error", 0),
     )
 
     return {
         "approved": stats.get("approved", 0),
         "failed": stats.get("failed_validation", 0) + stats.get("failed_judge", 0),
+        "manual_review": stats.get("manual_review", 0),
         "errors": stats.get("error", 0),
         "elapsed": elapsed,
     }

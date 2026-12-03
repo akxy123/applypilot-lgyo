@@ -1,0 +1,69 @@
+# ApplyPilot quick start
+
+ApplyPilot finds job postings, scores them against your resume, writes a resume and cover letter for the good ones, and fills in application forms. You stay in charge: nothing is sent unless you ask for it.
+
+## What you need (about 30 minutes)
+
+- A Mac or Windows computer, with Google Chrome
+- A paid **Claude Pro or Max** plan (required; no other keys or accounts)
+- Your resume as a file you can open and copy text from
+
+## Install
+
+Install these, accepting the default options:
+
+| | Mac | Windows |
+|---|---|---|
+| Git | open Terminal, type `git --version`, accept the install | [git-scm.com](https://git-scm.com/downloads) |
+| Python 3.13 | [python.org/downloads](https://www.python.org/downloads/) | same; tick **Add python.exe to PATH** |
+| Node.js (LTS) | [nodejs.org](https://nodejs.org) | same |
+| Claude Code | [claude.com/claude-code](https://claude.com/claude-code) | same |
+
+Then open **Terminal** (Mac) or **PowerShell** (Windows) and run:
+
+```
+git clone https://github.com/akxy123/applypilot-lgyo.git
+cd applypilot-lgyo
+claude
+```
+
+Sign in with your Claude account if asked, then type `/setup` and follow along. When it asks you to run `applypilot init`, do that in a **second, normal** Terminal or PowerShell window using the lines it gives you.
+
+## What setup asks
+
+- Your resume (as plain text), contact details, work authorization and pay expectations
+- The job titles and locations you want
+- Your real skills. Resumes may only list skills from this list.
+- Your salary floor, kinds of postings to skip, and the lowest score worth applying to (7 out of 10 to start)
+- **Designers:** your portfolio URL, its password if it has one, and a few real case studies (title, one-line summary, link). Each cover letter cites one of them.
+
+## Everyday use
+
+Setup shows you where the `applypilot` program is (`.venv/bin/applypilot` on Mac, `.venv\Scripts\applypilot` on Windows). Inside Claude Code you can also just ask: "run ApplyPilot".
+
+1. `applypilot run` finds jobs, scores them and writes application packages.
+2. **Read `review_for_ai.md`** in the `.applypilot` folder in your home folder, before any apply. It has each posting, the resume and letter exactly as they would be sent, and your original resume. Check every claim. You can paste the file into Claude and ask what is wrong with it. (`applypilot review` refreshes it.)
+3. `applypilot apply --limit 1 --workers 1` is a **dry run**: it fills a form and stops. Nothing is submitted.
+4. Only adding `--live` submits.
+
+There is a cap of **15** packages and 15 live applications a day.
+
+## Going live, one step at a time
+
+1. Do a dry run on a posting you care about: `applypilot apply --url <posting link> --limit 1 --workers 1`
+2. Read the package for that posting again.
+3. Submit it: add `--live` to the same command. **Watch the Chrome window** until you see the confirmation.
+4. Do your first 10 live applications this way, one at a time with `--url`. Only then consider more at once.
+
+Some postings are left for you to apply to by hand, including all Workday sites (each needs its own account), forms that ask custom questions, and "email us your resume".
+
+## Never
+
+- Never use `--no-hitl`. It stops the program from pausing for your help.
+- Never share your Claude account, or run ApplyPilot for someone else on it.
+- Never send an application you have not read.
+- Never share your `.applypilot` folder: it holds your personal details.
+
+## Something broke?
+
+Open an issue at [github.com/akxy123/applypilot-lgyo/issues](https://github.com/akxy123/applypilot-lgyo/issues). Say what you typed, what you expected and the error text. **Issues are public: include no names, emails, phone numbers, resume text, or the jobs you applied to.**

@@ -156,7 +156,7 @@ JOB = {
 def test_generate_returns_letter_and_validation(monkeypatch):
     from applypilot.scoring import cover_letter as cl
     stub = StubClient([GOOD])
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: stub)
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: stub)
 
     letter, validation = cl.generate_cover_letter("RESUME", JOB, PROFILE)
     assert validation["passed"]
@@ -166,7 +166,7 @@ def test_generate_returns_letter_and_validation(monkeypatch):
 def test_prompt_names_real_company_not_site(monkeypatch):
     from applypilot.scoring import cover_letter as cl
     stub = StubClient([GOOD])
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: stub)
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: stub)
 
     cl.generate_cover_letter("RESUME", JOB, PROFILE)
     user_msg = stub.calls[0][1]["content"]
@@ -177,7 +177,7 @@ def test_prompt_names_real_company_not_site(monkeypatch):
 def test_unknown_company_marked_unknown_not_aggregator(monkeypatch):
     from applypilot.scoring import cover_letter as cl
     stub = StubClient([GOOD])
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: stub)
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: stub)
 
     job = dict(JOB, company=None)
     cl.generate_cover_letter("RESUME", job, PROFILE)
@@ -190,7 +190,7 @@ def test_retry_gets_word_count_expansion_feedback(monkeypatch):
     from applypilot.scoring import cover_letter as cl
     short_letter = "Dear Hiring Manager,\n\n" + _para(2) + "\n\nJordan"  # <180 words
     stub = StubClient([short_letter, GOOD])
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: stub)
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: stub)
 
     letter, validation = cl.generate_cover_letter("RESUME", JOB, PROFILE)
     assert validation["passed"]
@@ -200,15 +200,20 @@ def test_retry_gets_word_count_expansion_feedback(monkeypatch):
     assert "Expand the hook" in retry_system
 
 
-def test_exhausted_retries_returns_failed_validation(monkeypatch):
+def test_exhausted_retries_returns_failed_validation(tmp_db, monkeypatch):
     from applypilot.scoring import cover_letter as cl
+    tmp_db()
     short_letter = "Dear Hiring Manager,\n\n" + _para(2) + "\n\nJordan"
     stub = StubClient([short_letter])
-    monkeypatch.setattr(cl, "get_client", lambda quality=False: stub)
+    models = []
+    monkeypatch.setattr(cl, "get_client",
+                        lambda quality=False, **kw: models.append(kw.get("model")) or stub)
 
     letter, validation = cl.generate_cover_letter("RESUME", JOB, PROFILE, max_retries=1)
     assert not validation["passed"]
-    assert len(stub.calls) == 2  # initial + 1 retry
+    assert validation["manual_review"] is True
+    assert len(stub.calls) == 3  # initial + 1 retry on sonnet, then one opus escalation
+    assert models == ["sonnet", "sonnet", "opus"]
 
 
 # ── _cover_one_job: rejection path ────────────────────────────────────────
@@ -243,3 +248,35 @@ def test_cover_one_job_success_writes_letter(monkeypatch, tmp_path):
     assert result["path"] is not None
     assert result["path"].endswith("_CL.txt")
     assert not list(tmp_path.glob("*_CL_rejected.txt"))
+
+
+# ── _strip_preamble (ported from Pickle-Pixel/ApplyPilot@def1776) ─────────
+
+@pytest.mark.parametrize("raw", [
+    "Here is the cover letter:\n\nDear Hiring Manager,\n\nBody.",
+    "Sure! Here's your letter.\n**Dear Hiring Manager,**\nBody.",
+])
+def test_strip_preamble_removes_meta_commentary(raw):
+    from applypilot.scoring.cover_letter import _strip_preamble
+    assert _strip_preamble(raw).startswith("Dear Hiring Manager,")
+
+
+@pytest.mark.parametrize("raw", [
+    "Dear Hiring Manager,\n\nBody.",                                 # already clean
+    "I admire your endearing mission.\nNo salutation here.",          # 'dear' inside a word
+    "x" * 500 + "\nDear team,",                                       # too far in to be a preamble
+])
+def test_strip_preamble_leaves_other_text_alone(raw):
+    from applypilot.scoring.cover_letter import _strip_preamble
+    assert _strip_preamble(raw) == raw
+
+
+def test_generate_cover_letter_strips_preamble_before_validating(monkeypatch):
+    from applypilot.scoring import cover_letter as cl
+    stub = StubClient(["Here is the cover letter:\n\n" + GOOD])
+    monkeypatch.setattr(cl, "get_client", lambda quality=False, **_kw: stub)
+
+    letter, validation = cl.generate_cover_letter("RESUME", JOB, PROFILE)
+    assert validation["passed"], validation
+    assert letter.startswith("Dear Hiring Manager,")
+    assert len(stub.calls) == 1, "a preamble alone should not cost a regeneration"
