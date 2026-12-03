@@ -15,6 +15,7 @@ Checks:
   qualifications years and degrees within the profile / master resume (Fix 6)
   portfolio      portfolio URL present when the role requires one (Fix 10)
   manual_review  postings flagged for manual review are never auto-applied
+  opening        the letter's first sentence differs from other recent letters'
   files          files exist and are not shared with another posting (Fix 1)
 """
 
@@ -235,6 +236,13 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
         found = sorted({m.group(0) for m in _ARTIFACTS.finditer(text)})
         if found:
             reasons.append(f"artifacts: {name} contains {' '.join(found)}")
+
+    # opening: no two letters may start the same way
+    if letter and job.get("cover_letter_at"):
+        from applypilot.scoring.cover_letter import recent_openings, repeated_opening
+        again = repeated_opening(letter, recent_openings(conn, job["url"], before=job["cover_letter_at"]))
+        if again:
+            reasons.append(f"opening: cover letter starts like another recent letter ({again[:60]!r})")
 
     # header title
     if resume:

@@ -45,6 +45,8 @@ CL_BANNED_PATTERNS: list[tuple[str, str]] = [
     ("demonstrate", r"\bdemonstrat(e|es|ed|ing)\b"),
     ("happy to walk through", r"\bhappy to walk (you\s+)?through\b"),
     ("resonate", r"\bresonat\w*\b"),
+    ("i can break down", r"\bi can break down\b"),
+    ("which would be more useful", r"\bwhich (of (these|those) )?would (be (more|most) useful|tell you more)\b"),
 ]
 
 LLM_LEAK_PHRASES: list[str] = [
