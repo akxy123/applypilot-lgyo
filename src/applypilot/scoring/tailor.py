@@ -165,14 +165,12 @@ ISSUES: (list any problems, or "none")
 - Reordering anything
 - Changing the title or summary completely
 
-## TOLERANCE RULE:
-The goal is to get interviews, not to be a perfect fact-checker. Allow up to 3 minor stretches per resume:
-- Adding a closely related tool the candidate could realistically know is a MINOR STRETCH, not fabrication.
-- Reframing a metric with slightly different wording is a MINOR STRETCH.
-- Adding any LEARNABLE skill given their existing stack is a MINOR STRETCH.
-- Only FAIL if there are MAJOR lies: completely invented projects, fake companies, fake degrees, wildly inflated numbers, or skills from a completely different domain.
+## ZERO FABRICATION:
+There is no tolerance for stretches. FAIL for ANY item in the fabrication list, however small:
+a single added tool or skill, a single number not in the original, a rounded-up figure or year
+count, or a degree, certification or employer that is not in the original.
 
-Be strict about major lies. Be lenient about minor stretches and learnable skills. Do not fail for style, tone, or restructuring."""
+Do not fail for style, tone, wording or restructuring of real content."""
 
 
 # ── JSON Extraction ───────────────────────────────────────────────────────

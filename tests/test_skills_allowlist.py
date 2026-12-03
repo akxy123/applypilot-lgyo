@@ -107,3 +107,11 @@ def test_no_allowlist_stops_before_any_model_call(app_dir, monkeypatch):
     _text, report = tailor.tailor_resume("RESUME", {"url": "u", "title": "AE"}, {})
     assert report["status"] == "failed_validation"
     assert "No skills allowlist" in report["validator"]["errors"][0]
+
+
+def test_judge_prompt_allows_zero_fabrication(app_dir):
+    from applypilot.scoring.tailor import _build_judge_prompt
+    prompt = _build_judge_prompt({})
+    assert "minor stretches" not in prompt.lower()
+    assert "MINOR STRETCH" not in prompt
+    assert "ZERO FABRICATION" in prompt
