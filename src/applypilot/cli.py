@@ -181,7 +181,7 @@ def run(
 @app.command()
 def apply(
     limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Max applications to submit."),
-    workers: int = typer.Option(5, "--workers", "-w", help="Number of parallel browser workers."),
+    workers: int = typer.Option(1, "--workers", "-w", help="Number of parallel browser workers."),
     min_score: int | None = typer.Option(
         None, "--min-score",
         help="Minimum fit score for job selection (default: settings scoring.min_score, 7).",

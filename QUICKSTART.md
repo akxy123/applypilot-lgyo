@@ -56,7 +56,7 @@ There is a cap of **15** packages and 15 live applications a day.
 |---|---|
 | job scored | 2,000 input and 300 output tokens |
 | application package (resume, review, cover letter) | 25,000 input and 5,000 output tokens |
-| application form filled | the most by far: about 3 to 4 packages' worth (tokens not measured; judged from reported cost) |
+| application form filled | the most by far: 400,000 to 600,000 input tokens (mostly re-reads, which count for much less) and 2,000 output on a short test form; real forms often cost 2 to 4 packages' worth |
 
 - **Pro, comfortably per day (estimate):** score about 200 new jobs, write 5 to 10 packages and fill 3 to 5 forms.
 - **Max (estimate):** the built-in cap of 15 packages and 15 applications a day, with a few hundred jobs scored.
@@ -74,7 +74,7 @@ Some postings are left for you to apply to by hand, including all Workday sites 
 
 **Workday and any other site that wants an account or login goes on that manual list.** ApplyPilot's dry run never creates an account, and Workday is never auto-applied: sign in yourself and upload the documents listed there.
 
-**If a live application pauses** (usually a "Verify you are human" box), nothing has been sent yet. Do the check yourself in the Chrome window, then type `done` in the terminal where `applypilot apply` is running. A **Done** button may not appear in the browser. Wait for the confirmation.
+**If a live application pauses** (usually a "Verify you are human" box), nothing has been sent yet. Do the check yourself in the Chrome window, then type `done` in the terminal where `applypilot apply` is running. You can also click **Done** on the banner in the browser. Wait for the confirmation. If nobody answers within 15 minutes, the job moves to the manual list and the next one starts (`apply: pause_minutes` in `settings.yaml`; 0 waits forever).
 
 ## Never
 

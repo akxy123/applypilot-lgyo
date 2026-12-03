@@ -1434,6 +1434,26 @@ def _db_retry_commit(conn: "sqlite3.Connection", timeout: float = 300.0) -> None
             delay = min(delay * 1.5, 30.0)
 
 
+_TRACKING_PARAMS = ("utm_", "jobsite", "gh_src", "source", "src", "ref", "fjb_hash", "sid", "jpid")
+
+
+def _target_patterns(target_url: str) -> list[str]:
+    """LIKE patterns for the same posting as ``--url``.
+
+    Only tracking parameters are ignored. Parameters that identify the posting
+    (Indeed's ``jk``, Talent.com's ``id``...) stay, or ``--url`` could pick a
+    different job on the same site.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+    parts = urlsplit(target_url.strip())
+    kept = "&".join(p for p in parts.query.split("&")
+                    if p and not p.lower().startswith(_TRACKING_PARAMS))
+    base = urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), kept, ""))
+    if kept:
+        return [base, base + "&%"]
+    return [base, base + "/", base + "/%", base + "?%"]
+
+
 def acquire_job(target_url: str | None = None,
                 min_score: int | None = None,
                 max_score: int | None = None,
@@ -1504,19 +1524,21 @@ def acquire_job(target_url: str | None = None,
                 logger.debug("stale-lock transition failed for %s", stale_url[:60], exc_info=True)
 
         if target_url:
-            like = f"%{target_url.split('?')[0].rstrip('/')}%"
+            patterns = _target_patterns(target_url)
+            matches = " OR ".join(["application_url LIKE ?", "url LIKE ?"] * len(patterns))
+            likes = [p for pattern in patterns for p in (pattern, pattern)]
             row = conn.execute(f"""
                 SELECT url, title, site, application_url, tailored_resume_path,
                        fit_score, location, full_description, cover_letter_path, company,
                        apply_model
                 FROM jobs
-                WHERE (url = ? OR application_url = ? OR application_url LIKE ? OR url LIKE ?)
+                WHERE (url = ? OR application_url = ? OR {matches})
                   AND {apply_ready_sql()}
                   AND (apply_status IS NULL OR apply_status != 'in_progress')
                 ORDER BY
                     CASE WHEN url = ? OR application_url = ? THEN 0 ELSE 1 END
                 LIMIT 1
-            """, (target_url, target_url, like, like,
+            """, (target_url, target_url, *likes,
                   target_url, target_url)).fetchone()
         else:
             # All values below are bound as parameters (never interpolated into

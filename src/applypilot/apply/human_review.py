@@ -8,7 +8,7 @@ path, which is now covered by `_run_hitl`'s own pause-survival logic.
 Public surface (still imported by launcher.py):
 - `_inject_banner(port, job, server_port)` — paint banner via CDP.
 - `_navigate_chrome(port, url)` — CDP-side navigate.
-- `_start_done_watcher(cdp_port, server_port, hash)` — Node poller of
+- `_start_done_watcher(cdp_port, server_port, hash)` — poller of
   window.__ap_hitl_done that POSTs /api/done/{hash} on click.
 - Internal helpers: `_job_hash`, `_cdp_list_targets`, `_build_banner_js`.
 """
@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import subprocess
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +40,46 @@ def _cdp_list_targets(port: int) -> list[dict]:
         return []
 
 
+# Both helpers use the Playwright that ships with ApplyPilot, in a separate
+# process so a stuck browser never blocks the worker thread.
+_INJECT_SCRIPT = """
+import sys
+from playwright.sync_api import sync_playwright
+js = sys.stdin.buffer.read().decode("utf-8")
+with sync_playwright() as p:
+    browser = p.chromium.connect_over_cdp("http://127.0.0.1:" + sys.argv[1])
+    for page in browser.contexts[0].pages:
+        try:
+            page.evaluate(js)
+        except Exception:
+            pass
+"""
+
+_WATCH_SCRIPT = """
+import sys, time, urllib.request
+from playwright.sync_api import sync_playwright
+cdp, server, wanted = sys.argv[1:4]
+with sync_playwright() as p:
+    browser = p.chromium.connect_over_cdp("http://127.0.0.1:" + cdp)
+    end = time.time() + 1800
+    context = browser.contexts[0]
+    while time.time() < end:
+        context.cookies()  # any call lets Playwright pick up new or closed tabs
+        for page in context.pages:
+            try:
+                if page.evaluate("() => window.__ap_hitl_done || null") == wanted:
+                    url = "http://127.0.0.1:" + server + "/api/done/" + wanted
+                    urllib.request.urlopen(urllib.request.Request(url, method="POST"), timeout=5)
+                    sys.exit(0)
+            except Exception:
+                pass
+        time.sleep(0.5)
+sys.exit(2)
+"""
+
+
 def _inject_banner(port: int, job: dict, server_port: int = 7373) -> bool:
-    """Inject the HITL banner overlay via CDP using Node.js + @playwright/test.
+    """Inject the HITL banner overlay via CDP.
 
     Returns True on success, False if injection failed.
     """
@@ -54,39 +93,17 @@ def _inject_banner(port: int, job: dict, server_port: int = 7373) -> bool:
     )
 
     js = _build_banner_js(h, title, company, score, instructions, server_port=server_port)
-    # Escape backticks and backslashes for embedding in a JS template literal
-    js_escaped = js.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
-
-    node_script = f"""
-const {{ chromium }} = require('@playwright/test');
-(async () => {{
-  try {{
-    const b = await chromium.connectOverCDP('http://localhost:{port}');
-    const ctx = b.contexts()[0];
-    const bannerJs = `{js_escaped}`;
-    await ctx.addInitScript(bannerJs);
-    const pages = ctx.pages();
-    for (const p of pages) {{
-      try {{ await p.evaluate(bannerJs); }} catch(e) {{}}
-    }}
-    await b.close();
-    process.exit(0);
-  }} catch(e) {{
-    process.stderr.write(e.message + '\\n');
-    process.exit(1);
-  }}
-}})();
-"""
-
     try:
         result = subprocess.run(
-            ["node", "-e", node_script],
-            timeout=15,
+            [sys.executable, "-c", _INJECT_SCRIPT, str(port)],
+            input=js,
+            timeout=30,
             capture_output=True,
             text=True,
+            encoding="utf-8",
         )
         if result.returncode != 0:
-            logger.warning("Banner injection failed: %s", result.stderr[:200])
+            logger.warning("Banner injection failed: %s", result.stderr.strip()[-300:])
             return False
         return True
     except Exception as e:
@@ -343,75 +360,18 @@ def _build_banner_js(hash_: str, title: str, company: str,
 
 
 def _start_done_watcher(cdp_port: int, server_port: int, hash_: str) -> subprocess.Popen | None:
-    """Start a background Node.js process that polls for the HITL done signal.
+    """Start a background process that polls for the HITL done signal.
 
     The banner button sets window.__ap_hitl_done = hash_ (a JS assignment that
     bypasses page CSP restrictions). This watcher detects it via CDP (outside
     the page context) and POSTs to the worker HTTP server to fire the hitl_event.
 
     Returns the subprocess handle (so the caller can kill it when HITL ends),
-    or None if Node.js is unavailable.
+    or None if it could not be started.
     """
-    watcher_script = f"""
-const {{ chromium }} = require('@playwright/test');
-(async () => {{
-  try {{
-    const b = await chromium.connectOverCDP('http://localhost:{cdp_port}');
-    const ctx = b.contexts()[0];
-    let done = false;
-
-    const watchdog = setTimeout(() => {{
-      if (!done) {{ done = true; process.exit(2); }}
-    }}, 1800000); // 30-minute safety exit
-
-    const check = setInterval(async () => {{
-      if (done) {{ clearInterval(check); return; }}
-      try {{
-        const pages = ctx.pages();
-        for (const page of pages) {{
-          const val = await page.evaluate(() => window.__ap_hitl_done || null).catch(() => null);
-          if (val === '{hash_}') {{
-            done = true;
-            clearInterval(check);
-            clearTimeout(watchdog);
-            // Update all banner action buttons to confirmed state
-            await page.evaluate(`(function() {{
-              var root = document.getElementById('__ap_banner_root');
-              if (!root) return;
-              var btns = root.querySelectorAll('button:not(#__ap_collapse_btn)');
-              btns.forEach(function(btn) {{
-                btn.innerHTML = 'Agent taking over...';
-                btn.style.background = '#22c55e';
-                btn.style.color = '#000';
-                btn.disabled = true;
-              }});
-            }})()`).catch(() => {{}});
-            // POST to server via Node HTTP — not subject to page CSP
-            const http = require('http');
-            await new Promise((res) => {{
-              const req = http.request(
-                {{ hostname: '127.0.0.1', port: {server_port},
-                   path: '/api/done/{hash_}', method: 'POST' }},
-                res
-              );
-              req.on('error', res);
-              req.end();
-            }});
-            process.exit(0);
-            break;
-          }}
-        }}
-      }} catch(e) {{}}
-    }}, 500);
-  }} catch(e) {{
-    process.stderr.write(e.message + '\\n');
-    process.exit(1);
-  }}
-}})();
-"""
     try:
         proc = subprocess.Popen(
-            ["node", "-e", watcher_script],
+            [sys.executable, "-c", _WATCH_SCRIPT, str(cdp_port), str(server_port), hash_],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -423,29 +383,41 @@ const {{ chromium }} = require('@playwright/test');
         return None
 
 
+def _is_application_page(url: str) -> bool:
+    """A real web page, as opposed to a blank tab or a worker's own homepage."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(url or "")
+    if parts.scheme not in ("http", "https"):
+        return False
+    return not (parts.hostname in ("localhost", "127.0.0.1") and 7373 <= (parts.port or 0) < 7400)
+
+
+def _same_page(a: str, b: str) -> bool:
+    from urllib.parse import urlsplit
+    first, second = urlsplit(a), urlsplit(b)
+    return (first.netloc, first.path.rstrip("/")) == (second.netloc, second.path.rstrip("/"))
+
+
 def _navigate_chrome(port: int, url: str) -> bool:
-    """Navigate the first Chrome tab to a URL via CDP."""
+    """Show the paused page, opening ``url`` only when no application page is open.
+
+    The agent leaves the form filled in. Loading the URL again would wipe it,
+    so an open page is only brought to the front.
+    """
     import urllib.request
     try:
-        targets = _cdp_list_targets(port)
-        pages = [t for t in targets if t.get("type") == "page"]
+        pages = [t for t in _cdp_list_targets(port) if t.get("type") == "page"]
         if not pages:
             return False
-        tab_id = pages[0]["id"]
-        req_url = f"http://localhost:{port}/json/activate/{tab_id}"
-        urllib.request.urlopen(req_url, timeout=3)
-        # Navigate by opening a new blank tab and using CDP
-        # Use the existing tab's websocket to navigate
-        # Simple approach: PUT /json/new with URL
-        req = urllib.request.Request(
-            f"http://localhost:{port}/json/new?{url}", method="PUT"
-        )
-        urllib.request.urlopen(req, timeout=3)
-        # Close the old blank tab
+        forms = [t for t in pages if _is_application_page(t.get("url", ""))]
+        if forms:
+            keep = next((t for t in forms if _same_page(t["url"], url)), forms[0])
+            urllib.request.urlopen(f"http://localhost:{port}/json/activate/{keep['id']}", timeout=3)
+            return True
+        urllib.request.urlopen(
+            urllib.request.Request(f"http://localhost:{port}/json/new?{url}", method="PUT"), timeout=3)
         try:
-            urllib.request.urlopen(
-                f"http://localhost:{port}/json/close/{tab_id}", timeout=2
-            )
+            urllib.request.urlopen(f"http://localhost:{port}/json/close/{pages[0]['id']}", timeout=2)
         except Exception:
             pass
         return True
