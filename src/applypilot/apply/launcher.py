@@ -2399,7 +2399,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
                 # Memo the successful tool-call sequence for this ATS so
                 # the next first-of-its-kind apply gets a "prior path"
                 # hint in its prompt (apply/successful_paths.py).
-                if canonical == "applied" and job_ats:
+                if canonical == "applied" and job_ats and not dry_run:
                     from applypilot.apply.successful_paths import save_path
                     save_path(job_ats, tool_calls,
                               job_url=job.get("application_url") or job_url,
@@ -2468,7 +2468,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
             update_state(worker_id, status="applied",
                          last_action=f"{label} (inferred, {elapsed}s)")
             # Same memoization as the literal-RESULT path above.
-            if job_ats:
+            if job_ats and not dry_run:
                 from applypilot.apply.successful_paths import save_path
                 save_path(job_ats, tool_calls,
                           job_url=job.get("application_url") or job_url,
