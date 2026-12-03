@@ -34,10 +34,15 @@ MAX_ATTEMPTS = 5  # max cross-run retries before giving up
 
 # ── Prompt Builder (profile-driven) ──────────────────────────────────────
 
+# A period after an initial ("J. Smith Co") or a common abbreviation does not end a sentence.
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\bInc\.)(?<!\bCo\.)(?<!\bSt\.)(?<!\bDr\.)\s+(?=[A-Z\"'])|\n")
+
+
 def first_sentence(letter: str) -> str:
     """The opening sentence of a letter, after the salutation."""
     body = re.sub(r"(?is)\A.*?\bdear\b[^\n]*\n", "", letter or "", count=1).strip()
-    return re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])|\n", body, maxsplit=1)[0].strip()
+    return _SENTENCE_END.split(body, maxsplit=1)[0].strip()
 
 
 def recent_openings(conn, url: str, before: str | None = None, limit: int = 20) -> list[str]:
