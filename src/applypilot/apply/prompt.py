@@ -719,6 +719,13 @@ def build_prompt(job: dict, tailored_resume: str,
     prior_path_block = format_path_for_prompt(load_path(_ats_slug)) if _ats_slug else None
     prior_path_section = (prior_path_block + "\n\n") if prior_path_block else ""
 
+    # The employer, never the job board the listing came from (Fix 2).
+    from applypilot.scoring.tailor import display_company
+    _company_line = display_company(job) or (
+        'unknown. Do not name a company; if a field asks why you want to work here, '
+        'refer to "your team".'
+    )
+
     # Design roles: portfolio URL (and optional password) for form fields (Fix 10).
     design_block = ""
     from applypilot.scoring.design_roles import is_design_role, portfolio
@@ -742,7 +749,7 @@ IMPORTANT: You are running on a REAL computer with FULL filesystem access. You a
 == JOB ==
 URL: {job.get('application_url') or job['url']}
 Title: {job['title']}
-Company: {job.get('site', 'Unknown')}
+Company: {_company_line}
 Fit Score: {job.get('fit_score', 'N/A')}/10
 
 == FILES ==

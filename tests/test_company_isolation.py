@@ -65,3 +65,18 @@ def test_unknown_company_prompt_says_your_team_and_isolated(monkeypatch):
     assert "Globex" not in str(calls[0])
     assert "COMPANY: Globex" in calls[1][1]["content"]
     assert "Sell analytics software" not in str(calls[1])
+
+
+def test_apply_prompt_never_names_the_job_board(tmp_path, monkeypatch):
+    """The apply agent is told the employer, not the listing's source site."""
+    from test_design_roles import _prompt_env
+
+    from applypilot.apply.prompt import build_prompt
+    _home, job = _prompt_env(tmp_path, monkeypatch)
+    job = dict(job, site="indeed", company=None,
+               application_url="https://www.indeed.com/viewjob?jk=9", url="https://www.indeed.com/viewjob?jk=9")
+    text = build_prompt(job, "TAILORED", doc_format="docx")
+    assert "Company: indeed" not in text
+    assert "Company: unknown" in text
+    named = build_prompt(dict(job, company="Globex"), "TAILORED", doc_format="docx")
+    assert "Company: Globex" in named
