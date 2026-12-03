@@ -5,12 +5,15 @@ postings. All personal data (name, skills, achievements) comes from the user's
 profile at runtime. No hardcoded personal information.
 """
 
+import difflib
 import logging
 import os
 import re
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from pathlib import Path
 
 from applypilot.config import COVER_LETTER_DIR, RESUME_PATH, load_profile
 from applypilot.database import get_connection, transition_state, write_with_retry
@@ -30,6 +33,38 @@ MAX_ATTEMPTS = 5  # max cross-run retries before giving up
 
 
 # ── Prompt Builder (profile-driven) ──────────────────────────────────────
+
+def first_sentence(letter: str) -> str:
+    """The opening sentence of a letter, after the salutation."""
+    body = re.sub(r"(?is)\A.*?\bdear\b[^\n]*\n", "", letter or "", count=1).strip()
+    return re.split(r"(?<=[.!?])\s+(?=[A-Z\"'])|\n", body, maxsplit=1)[0].strip()
+
+
+def recent_openings(conn, url: str, before: str | None = None, limit: int = 20) -> list[str]:
+    """First sentences of the most recent other letters (written before ``before``)."""
+    rows = conn.execute(
+        "SELECT cover_letter_path FROM jobs WHERE url != ? AND cover_letter_path IS NOT NULL "
+        "AND cover_letter_at IS NOT NULL AND (? IS NULL OR cover_letter_at < ?) "
+        "ORDER BY cover_letter_at DESC LIMIT ?", (url, before, before, limit)).fetchall()
+    openings = []
+    for row in rows:
+        path = Path(row[0]).with_suffix(".txt")
+        if path.exists():
+            openings.append(first_sentence(path.read_text(encoding="utf-8", errors="replace")))
+    return [o for o in openings if o]
+
+
+def repeated_opening(letter: str, others: list[str]) -> str | None:
+    """The earlier opening this letter repeats, if any."""
+    def plain(text: str) -> str:
+        return " ".join(re.sub(r"[^a-z0-9]+", " ", text.lower()).split())
+
+    mine = plain(first_sentence(letter))
+    for other in others:
+        if mine and difflib.SequenceMatcher(None, mine, plain(other)).ratio() >= 0.85:
+            return other
+    return None
+
 
 def _build_cover_letter_prompt(profile: dict) -> str:
     """Build the cover letter system prompt from the user's profile.
@@ -63,14 +98,14 @@ def _build_cover_letter_prompt(profile: dict) -> str:
 
 STRUCTURE: 4 paragraphs. TARGET 300-400 words; MINIMUM 260 words (Jobscan 3.4x interview-rate sweet spot is 250-400). Letters under 260 words get rejected automatically.
 
-PARAGRAPH 1 — HOOK (4-6 sentences, ~80 words): Open with a specific thing YOU built that solves THEIR problem. Identify the problem they're hiring to solve (infer from the job description) and name the work you've done that directly addresses it. Include enough context that the reader understands the scope and impact. Not "I'm excited about this role." Not "This role aligns with my experience." Start with the work.
+PARAGRAPH 1 — HOOK (4-6 sentences, ~80 words): The FIRST sentence is about something specific to this company or the main problem in this posting (a product, a customer, the thing they are hiring to fix), in words you could not send to any other employer. Then name the work from the resume that addresses it, with enough context to show its scope. Do not open with "At <former employer>, I ..." and not "I'm excited about this role."
 
 PARAGRAPH 2 — EVIDENCE (4-6 sentences, ~120 words): Pick 2 achievements from the resume that are MOST relevant to THIS job. For each, name the problem, the concrete action you took (specific tools, architecture decisions), and the quantified outcome. Use numbers. Frame each as solving their problem, not listing your accomplishments.{projects_hint}{metrics_hint}
 
 PARAGRAPH 3 — COMPANY FIT (3-4 sentences, ~70 words): Reference one specific thing about the company from the job description (a product, a technical challenge, a team structure). Connect it to your experience with a concrete parallel, not a generic nod. Show you've read the posting and that you've solved a similar shape of problem.
 The employer is exactly the COMPANY field. If COMPANY is unknown, do NOT name any company, not even one mentioned in the description: refer to the employer only as "your team" and write about the team's product and problem domain. NEVER treat a job board (Indeed, LinkedIn, Glassdoor, ZipRecruiter, Google Jobs) as the employer, and never mention any company other than the COMPANY field.
 
-PARAGRAPH 4 — CLOSE (2 sentences, ~30 words): Offer to go deeper on one or two SPECIFIC topics from your evidence paragraph, naming the actual system, migration, or metric. Write the offer in your own words; do not use stock closers ("Happy to walk through...", "I'd welcome the chance to discuss..."). Then sign off.
+PARAGRAPH 4 — CLOSE (2 sentences, ~30 words): End in a way that fits this company and differs from your other letters: a pointed question about their problem, a concrete offer tied to one achievement, or a plain next step. NEVER "I can break down...", "Which would be more useful...", "Happy to walk through..." or "I'd welcome the chance to discuss...". Then sign off.
 
 BANNED WORDS/PHRASES (using ANY of these = instant rejection):
 "resonated", "aligns with", "passionate", "eager", "eager to", "excited to apply", "I am confident",
@@ -166,6 +201,11 @@ def generate_cover_letter(
         f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
     )
 
+    used = job.get("_used_openings") or []
+    if used:
+        job_text += ("\n\nOPENINGS ALREADY USED in other letters (do not reuse or paraphrase them):\n"
+                     + "\n".join(f"- {o}" for o in used[:8]))
+
     # Design roles cite the single best-matching real case study (Fix 10).
     from applypilot.scoring.design_roles import (
         best_case_study,
@@ -254,6 +294,11 @@ def generate_cover_letter(
 def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str = "docx") -> dict:
     """Generate cover letter for a single job. Safe to call from multiple threads."""
     from applypilot.scoring.tailor import _name_parts, _extract_keywords
+    from applypilot.database import get_connection
+    try:
+        job = {**job, "_used_openings": recent_openings(get_connection(), job["url"])}
+    except sqlite3.OperationalError:  # no database yet: nothing to avoid
+        log.debug("no earlier letters to compare with", exc_info=True)
     letter, validation = generate_cover_letter(resume_text, job, profile)
 
     # Filename: FirstName_LastName_JobTitle_<posting id>_CL.{ext} (Jobscan §3).

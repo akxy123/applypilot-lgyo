@@ -31,9 +31,10 @@ Sign in with your Claude account if asked, then type `/setup` and follow along. 
 
 ## What setup asks
 
-- Your resume (as plain text), contact details, work authorization and pay expectations
+- Your resume (as plain text), contact details, work authorization, and (optionally) a target base, target OTE and lowest base you would accept. With no target, forms get "Negotiable" or the middle of the posted range
 - The job titles and locations you want
 - Your real skills. Resumes may only list skills from this list.
+- The demographic questions forms ask (gender, race/ethnicity, veteran and disability status). Your true answers are sent; ApplyPilot does not pick "I don't wish to answer" for you (`apply: decline_demographics: true` in `settings.yaml` allows it). A blank one is left empty, or asked of you if a form requires it.
 - Your salary floor, kinds of postings to skip, and the lowest score worth applying to (7 out of 10 to start)
 - **Designers:** your portfolio URL, its password if it has one, and a few real case studies (title, one-line summary, link). Each cover letter cites one of them.
 
@@ -43,6 +44,7 @@ Setup shows you where the `applypilot` program is (`.venv/bin/applypilot` on Mac
 
 1. `applypilot run` finds jobs, scores them and writes application packages.
 2. **Read `review_for_ai.md`** in the `.applypilot` folder in your home folder, before any apply. It has each posting, the resume and letter exactly as they would be sent, and your original resume. Check every claim. You can paste the file into Claude and ask what is wrong with it. (`applypilot review` refreshes it.)
+   After live applications, `applypilot review --applied` writes what was sent, with every **commitment made on your behalf** (attestations, defaulted answers) for you to check.
 3. `applypilot apply --limit 1 --workers 1` is a **dry run**: it fills a form and stops. Nothing is submitted.
 4. Only adding `--live` submits.
 
@@ -73,6 +75,10 @@ There is a cap of **15** packages and 15 live applications a day.
 Some postings are left for you to apply to by hand, including all Workday sites (each needs its own account), forms that ask custom questions, and "email us your resume". `applypilot manual` lists them with the reason, the posting link and where the resume and cover letter are.
 
 **Workday and any other site that wants an account or login goes on that manual list.** ApplyPilot's dry run never creates an account, and Workday is never auto-applied: sign in yourself and upload the documents listed there.
+
+**You get told when it needs you:** a desktop notification, and if Claude Code runs `applypilot apply` for you, ask it to send a push notification whenever the output says `HUMAN REVIEW NEEDED`.
+
+**A pause does not stop the queue.** With more than one job to do, the next one starts in a new browser window while the paused one waits for you (up to three at once; `apply: max_waiting_browsers`). With several waiting, use the **Done** banner in each window.
 
 **If a live application pauses** (usually a "Verify you are human" box), nothing has been sent yet. Do the check yourself in the Chrome window, then type `done` in the terminal where `applypilot apply` is running. You can also click **Done** on the banner in the browser. Wait for the confirmation. If nobody answers within 15 minutes, the job moves to the manual list and the next one starts (`apply: pause_minutes` in `settings.yaml`; 0 waits forever).
 

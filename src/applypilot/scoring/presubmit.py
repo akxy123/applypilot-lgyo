@@ -15,6 +15,7 @@ Checks:
   qualifications years and degrees within the profile / master resume (Fix 6)
   portfolio      portfolio URL present when the role requires one (Fix 10)
   manual_review  postings flagged for manual review are never auto-applied
+  opening        the letter's first sentence differs from other recent letters'
   files          files exist and are not shared with another posting (Fix 1)
 """
 
@@ -205,6 +206,16 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     elif job.get("red_flag_action") == "skip":
         reasons.append(f"red_flag: skipped by {job.get('red_flag_rule')}")
 
+    # remote region (also for packages made before the rule existed)
+    from applypilot.scoring.regions import remote_region_problem
+    problem = remote_region_problem(job, profile)
+    if problem and job.get("red_flag_action") != "skip":
+        reasons.append(f"red_flag: remote_region: {problem}")
+
+    from applypilot.scoring.posting import RULE, is_aggregator
+    if job.get("description_source") != "employer" and is_aggregator(job.get("url")):
+        reasons.append(f"red_flag: {RULE}: scored from an aggregator's copy, not the employer's posting")
+
     outputs = [(n, t) for n, t in (("resume", resume), ("cover letter", letter)) if t]
 
     # company
@@ -225,6 +236,13 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
         found = sorted({m.group(0) for m in _ARTIFACTS.finditer(text)})
         if found:
             reasons.append(f"artifacts: {name} contains {' '.join(found)}")
+
+    # opening: no two letters may start the same way
+    if letter and job.get("cover_letter_at"):
+        from applypilot.scoring.cover_letter import recent_openings, repeated_opening
+        again = repeated_opening(letter, recent_openings(conn, job["url"], before=job["cover_letter_at"]))
+        if again:
+            reasons.append(f"opening: cover letter starts like another recent letter ({again[:60]!r})")
 
     # header title
     if resume:

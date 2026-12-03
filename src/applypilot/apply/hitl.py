@@ -27,6 +27,7 @@ import).
 from __future__ import annotations
 
 import logging
+import os
 import platform
 import subprocess
 import sys
@@ -402,22 +403,34 @@ def reset_needs_human(url: str | None = None) -> int:
 # Notifications
 # ---------------------------------------------------------------------------
 
+# The text comes from job postings, so it is never pasted into a script.
+_WINDOWS_NOTE = (
+    "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+    "$n = New-Object System.Windows.Forms.NotifyIcon; "
+    "$n.Icon = [System.Drawing.SystemIcons]::Information; $n.Visible = $true; "
+    "$n.ShowBalloonTip(10000, $env:APPLYPILOT_NOTE_TITLE, $env:APPLYPILOT_NOTE_BODY, 'Info'); "
+    "Start-Sleep -Seconds 8; $n.Dispose()"
+)
+_MAC_NOTE = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+
+
 def _send_desktop_notification(title: str, body: str) -> None:
     """Send a desktop notification. Silent on failure."""
     try:
-        if platform.system() == "Darwin":
-            subprocess.run(
-                ["osascript", "-e",
-                 f'display notification "{body}" with title "{title}"'],
-                timeout=5, capture_output=True,
+        system = platform.system()
+        if system == "Windows":
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", _WINDOWS_NOTE],
+                env={**os.environ, "APPLYPILOT_NOTE_TITLE": title, "APPLYPILOT_NOTE_BODY": body},
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
+        elif system == "Darwin":
+            subprocess.run(["osascript", "-e", _MAC_NOTE, title, body], timeout=5, capture_output=True)
         else:
-            subprocess.run(
-                ["notify-send", "--urgency=critical", title, body],
-                timeout=5, capture_output=True,
-            )
+            subprocess.run(["notify-send", "--urgency=critical", title, body],
+                           timeout=5, capture_output=True)
     except Exception:
-        pass
+        logger.debug("desktop notification failed", exc_info=True)
 
 
 def notify_human_needed(job: dict, reason: str, stuck_url: str) -> None:
@@ -568,6 +581,7 @@ def _run_hitl(
     add_event=None,
     update_state=None,
     stop_event=None,
+    on_pause=None,
 ) -> tuple[str, int, list[dict]] | None:
     """Block on a needs_human pause; return the post-resume run_job result.
 
@@ -624,6 +638,8 @@ def _run_hitl(
 
     # 6. Desktop notify + 7. worker state.
     notify_human_needed(job, reason, navigate_url)
+    if on_pause:
+        on_pause()  # the rest of the queue need not wait for this one
     if add_event:
         add_event(f"[W{worker_id}] WAITING for human: {reason[:20]}")
     if update_state:

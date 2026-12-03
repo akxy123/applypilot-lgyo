@@ -22,6 +22,8 @@ RULE_REASONS = {
     "unsupported_ats": "the application site is one apply cannot fill in",
     "no_company": "the company name could not be read, so check who is hiring first",
     "seniority_above_candidate": "the role looks more senior than your experience, so decide for yourself",
+    "incomplete_description": "the full description could not be read, so it was not scored",
+    "different_posting": "the application link led to a different opening",
 }
 
 
@@ -35,6 +37,8 @@ def _reasons(job: dict) -> list[str]:
             text = f"{rule.removeprefix('escalation_')} failed after retries: {job.get('red_flag_detail') or ''}".strip()
         else:
             text = RULE_REASONS.get(rule, rule or "marked for manual review")
+            if rule == "different_posting" and job.get("red_flag_detail"):
+                text = job["red_flag_detail"]
         reasons.append(text)
     if job.get("apply_error") in _AUTH_ERRORS:
         reasons.append(f"apply hit a login or account wall ({job['apply_error']})")

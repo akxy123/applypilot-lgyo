@@ -2,6 +2,10 @@
 # Every key is optional; anything you leave out keeps the default shown here.
 
 scoring:
+  # Shorter descriptions, and aggregator copies, are replaced with the
+  # employer's own page before scoring; if that fails the job is not scored.
+  min_description_chars: 800
+  aggregator_hosts: [talent.com, experteer., jooble.org, adzuna., lensa.com, jobrapido.com, neuvoo., whatjobs.com, learn4good.com, bebee.com]
   # Lowest fit score (1-10) that gets a tailored package and that apply picks
   # up. Raise it to be pickier. --min-score overrides it for one run.
   min_score: 7
@@ -39,11 +43,29 @@ apply:
   # Minutes a paused application waits for you before it moves to the
   # manual list and the queue goes on. 0 = wait forever.
   pause_minutes: 15
+  # When an application pauses for you, the next job starts in a new browser
+  # window. This is how many paused windows may be open at once; 0 = just wait.
+  max_waiting_browsers: 3
+  # false: forms get your real demographic answers from profile.json
+  #        (eeo_voluntary), never "I don't wish to answer". A blank one is
+  #        left empty, or asked of you if the form requires it.
+  # true:  declining is allowed, and is used for anything you left blank.
+  decline_demographics: false
   # generated: upload the tailored resume for each posting (default).
   # file:      upload your own resume file for every application instead;
   #            resume_file defaults to ~/.applypilot/resume.pdf.
   resume_upload: generated
   resume_file: ""
+
+location:
+  # Remote postings must cover your region: nationwide wording, or your states
+  # or time zone. "Columbus, OH (Remote)" alone does not count for a West candidate.
+  remote_region_rule: true
+  allowed_regions: []        # empty = the region of your own state, e.g. [west, central]
+  regions:
+    west: {states: [WA, 'OR', CA, NV, ID, MT, WY, UT, CO, AZ, NM, AK, HI], time_zones: [pacific, mountain]}
+    central: {states: [ND, SD, NE, KS, OK, TX, MN, IA, MO, AR, LA, WI, IL, MS, AL, TN], time_zones: [central]}
+    east: {states: [MI, IN, OH, KY, WV, VA, NC, SC, GA, FL, PA, NY, NJ, DE, MD, DC, CT, RI, MA, VT, NH, ME], time_zones: [eastern]}
 
 llm:
   # Every AI step (enrichment fallback, scoring, tailoring, cover letters,

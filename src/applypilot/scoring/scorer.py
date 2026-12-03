@@ -17,6 +17,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
+from applypilot import pay
 from applypilot.config import RESUME_PATH, load_profile, load_search_config
 from applypilot.database import SCORER_VERSION, get_connection, get_jobs_by_stage, write_with_retry
 from applypilot.llm import get_client
@@ -84,9 +85,10 @@ def _build_candidate_summary(profile: dict, search_cfg: dict | None = None) -> s
         f"Skills (complete list): {', '.join(allowed.values()) if allowed else 'see resume'}.",
         _locations(profile, search_cfg),
     ]
-    if comp.get("salary_range_min") or comp.get("salary_expectation"):
-        lines.append(f"Pay expectation: {comp.get('salary_range_min') or comp.get('salary_expectation')} "
-                     f"{comp.get('salary_currency') or ''} minimum base.".strip())
+    pref = pay.preference(profile)
+    minimum = pref["floor"] or pay.amount(comp.get("salary_range_min")) or pref["base"]
+    if minimum:
+        lines.append(f"Pay expectation: {minimum} {pref['currency']} minimum base.")
     excluded = (search_cfg or {}).get("exclude_titles") or []
     if excluded:
         lines.append("Titles the candidate does not want: " + ", ".join(map(str, excluded)) + ".")
@@ -513,6 +515,10 @@ def run_scoring(limit: int = 0, rescore: bool = False, workers: int = 1,
 
     # Deterministic red-flag rules run before any model call: skipped
     # postings are archived here and never reach the scorer.
+    # A stub is replaced with the employer's own description, or not scored.
+    from applypilot.scoring.posting import ensure_full_descriptions
+    jobs = ensure_full_descriptions(conn, jobs)
+
     from applypilot.scoring.red_flags import screen_jobs
     jobs = screen_jobs(conn, jobs)
     if not jobs:

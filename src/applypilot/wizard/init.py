@@ -111,15 +111,17 @@ def _setup_profile() -> dict:
 
     # -- Compensation --
     console.print("\n[bold cyan]Compensation[/bold cyan]")
-    salary = Prompt.ask("Expected annual salary (number)", default="")
-    salary_currency = Prompt.ask("Currency", default="USD")
-    salary_range = Prompt.ask("Acceptable range (e.g. 80000-120000)", default="")
-    range_parts = salary_range.split("-") if "-" in salary_range else [salary, salary]
+    console.print("[dim]All optional: press Enter to skip. Without a target, forms get \"Negotiable\" "
+                  "or the middle of the posted range.[/dim]")
+    target_base = Prompt.ask("Target base salary (yearly number)", default="").strip()
+    target_ote = Prompt.ask("Target OTE, total on-target earnings (yearly number)", default="").strip()
+    floor_base = Prompt.ask("Lowest base you would accept (skips postings that top out below it)", default="").strip()
     profile["compensation"] = {
-        "salary_expectation": salary,
-        "salary_currency": salary_currency,
-        "salary_range_min": range_parts[0].strip(),
-        "salary_range_max": range_parts[1].strip() if len(range_parts) > 1 else range_parts[0].strip(),
+        "target_base": target_base,
+        "target_ote": target_ote,
+        "floor_base": floor_base,
+        "salary_expectation": target_base,
+        "salary_currency": Prompt.ask("Currency", default="USD"),
     }
 
     # -- Experience --
@@ -155,13 +157,8 @@ def _setup_profile() -> dict:
         "real_metrics": [s.strip() for s in metrics.split(",") if s.strip()],
     }
 
-    # -- EEO Voluntary (defaults) --
-    profile["eeo_voluntary"] = {
-        "gender": "Decline to self-identify",
-        "race_ethnicity": "Decline to self-identify",
-        "veteran_status": "Decline to self-identify",
-        "disability_status": "Decline to self-identify",
-    }
+    # -- EEO Voluntary --
+    profile["eeo_voluntary"] = _ask_demographics()
 
     # -- Availability --
     profile["availability"] = {
@@ -172,6 +169,23 @@ def _setup_profile() -> dict:
     PROFILE_PATH.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
     console.print(f"\n[green]Profile saved to {PROFILE_PATH}[/green]")
     return profile
+
+
+def _ask_demographics() -> dict:
+    """The user's own answers to the demographic questions on application forms."""
+    console.print("\n[bold cyan]Demographic questions[/bold cyan]")
+    console.print("[dim]Forms ask these. Type your true answer, which is what gets sent. "
+                  "Press Enter to leave one blank.[/dim]")
+    return {
+        key: Prompt.ask(question, default="").strip()
+        for key, question in (
+            ("gender", "Gender"),
+            ("race_ethnicity", "Race/ethnicity"),
+            ("hispanic_latino", "Hispanic or Latino? (Yes/No)"),
+            ("veteran_status", "Veteran status (e.g. I am not a protected veteran)"),
+            ("disability_status", "Disability status (e.g. No, I do not have a disability)"),
+        )
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -172,5 +172,9 @@ Recommend keeping 15.
    A Chrome window opens and the form is filled, never submitted. A dry run
    never signs in or creates an account; Workday postings are always left for
    them to apply to by hand. Never add `--live`.
-6. Tell them that `--live` is the only way anything is ever submitted, and point
+6. Tell them that, whenever you run `applypilot apply` for them, you will run it
+   in the background, watch its output for `HUMAN REVIEW NEEDED`, and send a
+   push notification naming the job and the reason so they can step in. Do that
+   every time. Never try to solve or get around the check yourself.
+7. Tell them that `--live` is the only way anything is ever submitted, and point
    them to the go-live steps in `QUICKSTART.md`.

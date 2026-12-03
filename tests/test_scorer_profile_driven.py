@@ -26,6 +26,9 @@ DESIGN_PROFILE = {
 }
 DESIGN_SEARCH = {"queries": [{"query": "product designer"}, {"query": "ux designer"}]}
 
+# Long enough to count as a full description.
+FILLER = " Details of the role and the team." * 40
+
 
 def _job(n, title, desc="Base salary $70,000 per year.", **kw):
     d = {"url": f"https://example.com/job/{n}", "title": title, "full_description": desc,
@@ -126,7 +129,7 @@ def test_run_scoring_uses_batch_size_and_stores_reasons(tmp_db, seed_job, tmp_pa
     (tmp_path / "settings.yaml").write_text("llm:\n  score_batch_size: 3\n", encoding="utf-8")
     for i in range(7):
         seed_job(conn, url_suffix=f"s{i}", title="Account Executive", fit_score=None, company=f"co{i}",
-                 full_description="Base salary $70,000 per year.", state="enriched",
+                 full_description=f"Base salary $70,000 per year. Team {i}." + FILLER, state="enriched",
                  tailored_resume_path=None, cover_letter_path=None)
     from applypilot.scoring.package_id import posting_id
 
@@ -152,7 +155,7 @@ def test_usage_limit_stops_scoring_without_fallback(tmp_db, seed_job, tmp_path, 
     conn = tmp_db()
     (tmp_path / "profile.json").write_text(json.dumps(SALES_PROFILE), encoding="utf-8")
     (tmp_path / "resume.txt").write_text("resume", encoding="utf-8")
-    seed_job(conn, url_suffix="u", fit_score=None, full_description="Base $70,000/yr.",
+    seed_job(conn, url_suffix="u", fit_score=None, full_description="Base $70,000/yr." + FILLER,
              state="enriched", tailored_resume_path=None, cover_letter_path=None)
 
     class Limited:

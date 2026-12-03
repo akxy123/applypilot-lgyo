@@ -18,6 +18,11 @@ SETTINGS_FILE_NAME = "settings.yaml"
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "scoring": {
+        # Shorter descriptions, and copies on these sites, are replaced with the
+        # employer's own page before scoring (or the job is not scored).
+        "min_description_chars": 800,
+        "aggregator_hosts": ["talent.com", "experteer.", "jooble.org", "adzuna.", "lensa.com",
+                             "jobrapido.com", "neuvoo.", "whatjobs.com", "learn4good.com", "bebee.com"],
         # Lowest fit score that is tailored and applied to (--min-score overrides).
         "min_score": 7,
     },
@@ -56,12 +61,28 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Max automatic sonnet -> opus escalations per local day.
         "opus_daily_cap": 5,
     },
+    "location": {
+        # Remote postings must cover the candidate's region (see scoring/regions.py).
+        "remote_region_rule": True,
+        "allowed_regions": [],  # empty = the region of your own state
+        "regions": {
+            "west": {"states": ["WA", "OR", "CA", "NV", "ID", "MT", "WY", "UT", "CO", "AZ", "NM", "AK", "HI"], "time_zones": ["pacific", "mountain"]},
+            "central": {"states": ["ND", "SD", "NE", "KS", "OK", "TX", "MN", "IA", "MO", "AR", "LA", "WI", "IL", "MS", "AL", "TN"], "time_zones": ["central"]},
+            "east": {"states": ["MI", "IN", "OH", "KY", "WV", "VA", "NC", "SC", "GA", "FL", "PA", "NY", "NJ", "DE", "MD", "DC", "CT", "RI", "MA", "VT", "NH", "ME"], "time_zones": ["eastern"]},
+        },
+    },
     "apply": {
         # "generated": upload the tailored resume. "file": upload resume_file
         # (default ~/.applypilot/resume.pdf) for every application instead.
         # Minutes a paused application waits for you (captcha, login...) before
         # it is moved to the manual list and the queue goes on. 0 = wait forever.
         "pause_minutes": 15,
+        # Paused applications that may sit in their own browser window while
+        # the rest of the queue goes on in another. 0 = wait instead.
+        "max_waiting_browsers": 3,
+        # False: application forms get the real demographic answers from
+        # profile.json, never "decline to answer". True: declining is allowed.
+        "decline_demographics": False,
         "resume_upload": "generated",
         "resume_file": "",
     },
