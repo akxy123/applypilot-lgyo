@@ -169,6 +169,8 @@ def remote_region_problem(job: dict, profile: dict | None) -> str | None:
         return None
     title, location = job.get("title") or "", job.get("location") or ""
     text = (job.get("full_description") or job.get("description") or "").replace("\\", "")
+    if not text.strip():
+        return None  # nationwide wording cannot be seen yet; screened again once the description is read
     where = "/".join(sorted(allowed))
 
     def named_here(window: str) -> bool:

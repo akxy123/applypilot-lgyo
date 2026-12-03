@@ -30,6 +30,9 @@ RULES = """
 - Before your RESULT line, write a field report, one line per field you saw, in this form:
   FIELD | <label> | filled, left blank or blocked | <value entered, or why not>
   Then one line: WALL | none, or what login / account / captcha wall appeared and where.
+  Then one line: SALARY | <the pay question asked, or "none asked"> | <what you entered, or would answer under the SALARY rules>
+- A dry run still reports what a real one would: the POSTING_LOCATION line from the live page, and a COMMITMENT line
+  for every attestation, commitment and defaulted answer you filled in or would have to give.
 """
 
 
