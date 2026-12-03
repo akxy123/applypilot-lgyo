@@ -62,9 +62,10 @@ cdp, server, wanted = sys.argv[1:4]
 with sync_playwright() as p:
     browser = p.chromium.connect_over_cdp("http://127.0.0.1:" + cdp)
     end = time.time() + 1800
+    context = browser.contexts[0]
     while time.time() < end:
-        pages = browser.contexts[0].pages
-        for page in pages:
+        context.cookies()  # any call lets Playwright pick up new or closed tabs
+        for page in context.pages:
             try:
                 if page.evaluate("() => window.__ap_hitl_done || null") == wanted:
                     url = "http://127.0.0.1:" + server + "/api/done/" + wanted
@@ -72,10 +73,7 @@ with sync_playwright() as p:
                     sys.exit(0)
             except Exception:
                 pass
-        if pages:
-            pages[0].wait_for_timeout(500)
-        else:
-            time.sleep(0.5)
+        time.sleep(0.5)
 sys.exit(2)
 """
 
@@ -385,29 +383,41 @@ def _start_done_watcher(cdp_port: int, server_port: int, hash_: str) -> subproce
         return None
 
 
+def _is_application_page(url: str) -> bool:
+    """A real web page, as opposed to a blank tab or a worker's own homepage."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(url or "")
+    if parts.scheme not in ("http", "https"):
+        return False
+    return not (parts.hostname in ("localhost", "127.0.0.1") and 7373 <= (parts.port or 0) < 7400)
+
+
+def _same_page(a: str, b: str) -> bool:
+    from urllib.parse import urlsplit
+    first, second = urlsplit(a), urlsplit(b)
+    return (first.netloc, first.path.rstrip("/")) == (second.netloc, second.path.rstrip("/"))
+
+
 def _navigate_chrome(port: int, url: str) -> bool:
-    """Navigate the first Chrome tab to a URL via CDP."""
+    """Show the paused page, opening ``url`` only when no application page is open.
+
+    The agent leaves the form filled in. Loading the URL again would wipe it,
+    so an open page is only brought to the front.
+    """
     import urllib.request
     try:
-        targets = _cdp_list_targets(port)
-        pages = [t for t in targets if t.get("type") == "page"]
+        pages = [t for t in _cdp_list_targets(port) if t.get("type") == "page"]
         if not pages:
             return False
-        tab_id = pages[0]["id"]
-        req_url = f"http://localhost:{port}/json/activate/{tab_id}"
-        urllib.request.urlopen(req_url, timeout=3)
-        # Navigate by opening a new blank tab and using CDP
-        # Use the existing tab's websocket to navigate
-        # Simple approach: PUT /json/new with URL
-        req = urllib.request.Request(
-            f"http://localhost:{port}/json/new?{url}", method="PUT"
-        )
-        urllib.request.urlopen(req, timeout=3)
-        # Close the old blank tab
+        forms = [t for t in pages if _is_application_page(t.get("url", ""))]
+        if forms:
+            keep = next((t for t in forms if _same_page(t["url"], url)), forms[0])
+            urllib.request.urlopen(f"http://localhost:{port}/json/activate/{keep['id']}", timeout=3)
+            return True
+        urllib.request.urlopen(
+            urllib.request.Request(f"http://localhost:{port}/json/new?{url}", method="PUT"), timeout=3)
         try:
-            urllib.request.urlopen(
-                f"http://localhost:{port}/json/close/{tab_id}", timeout=2
-            )
+            urllib.request.urlopen(f"http://localhost:{port}/json/close/{pages[0]['id']}", timeout=2)
         except Exception:
             pass
         return True
