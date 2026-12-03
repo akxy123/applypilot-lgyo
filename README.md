@@ -1,3 +1,5 @@
+**New here? Start with [QUICKSTART.md](QUICKSTART.md)** (you need a Claude Pro or Max plan).
+
 <!-- logo here -->
 
 > **⚠️ ApplyPilot** is the original open-source project, created by [Pickle-Pixel](https://github.com/Pickle-Pixel) and first published on GitHub on **February 17, 2026**. We are **not affiliated** with applypilot.app, useapplypilot.com, or any other product using the "ApplyPilot" name. These sites are **not associated with this project** and may misrepresent what they offer. If you're looking for the autonomous, open-source job application agent — you're in the right place.
@@ -25,12 +27,11 @@ https://github.com/user-attachments/assets/7ee3417f-43d4-4245-9952-35df1e77f2df
 
 ApplyPilot is a 7-stage autonomous job application pipeline. It discovers jobs across 6+ boards, scores them against your resume with AI, tailors your resume per job, writes cover letters, submits applications, and then monitors your inbox for responses — all without you lifting a finger.
 
-Three commands. That's it.
+From a clone of this repository (see [QUICKSTART.md](QUICKSTART.md)):
 
 ```bash
-pip install applypilot
-pip install --no-deps python-jobspy    # separate install (broken numpy pin in metadata)
-pip install beautifulsoup4 curl_cffi markdownify pydantic requests  # jobspy runtime deps
+python -m pip install -e .               # inside a virtual environment
+python -m playwright install chromium
 applypilot init          # one-time setup: resume, profile, preferences (no API keys)
 applypilot run           # discover > enrich > score > tailor > cover letters
 applypilot apply         # browser-driven form filling (dry run: nothing is submitted)
@@ -107,8 +108,6 @@ Each stage is independent. Run them all or pick what you need.
 | Component | What It Does |
 |-----------|-------------|
 | Gmail OAuth (via Google Cloud) | Enables response tracking with `applypilot track` |
-
-> **Note:** python-jobspy is installed separately with `--no-deps` because it pins an exact numpy version in its metadata that conflicts with pip's resolver. It works fine at runtime.
 
 ---
 
