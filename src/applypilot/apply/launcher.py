@@ -1431,7 +1431,7 @@ def acquire_job(target_url: str | None = None,
                 min_score: int | None = None,
                 max_score: int | None = None,
                 max_age_days: int | None = None,
-                worker_id: int = 0) -> dict | None:
+                worker_id: int = 0, dry_run: bool = True) -> dict | None:
     """Atomically acquire the next job to apply to.
 
     Enforces:
@@ -1569,6 +1569,10 @@ def acquire_job(target_url: str | None = None,
             # eligible to fire after the first applies. Skip any candidate
             # whose application_url matches another row that's already in
             # flight (applied, in_progress, or needs_human).
+            # A job already dry-run is skipped by later dry runs (no loop on the
+            # same job) but is still picked up by a live run.
+            dry_run_ok = "" if dry_run else " OR j.apply_status = 'dry_run'"
+
             # Of what passes the red-flag filter, employer-ATS postings go first.
             from applypilot.scoring.red_flags import ats_rank_sql, load_rules
             ats_order = (ats_rank_sql("j") + ", "
@@ -1580,7 +1584,7 @@ def acquire_job(target_url: str | None = None,
                        j.strategy
                 FROM jobs j
                 WHERE {apply_ready_sql("j")}
-                  AND (j.apply_status IS NULL OR j.apply_status = 'failed')
+                  AND (j.apply_status IS NULL OR j.apply_status = 'failed'{dry_run_ok})
                   AND (j.apply_attempts IS NULL OR j.apply_attempts < ?)
                   AND j.fit_score >= ?
                   {max_score_filter}
@@ -1790,6 +1794,21 @@ def mark_result(url: str, status: str, error: str | None = None,
                                    "duration_ms": duration_ms,
                                    "task_id": task_id},
                          force=True)
+    _db_retry_commit(conn)
+
+
+def mark_dry_run(url: str, duration_ms: int | None = None) -> None:
+    """Record a completed dry run. Nothing was submitted, so the job is NOT
+    applied: it returns to ready_to_apply with apply_status 'dry_run'."""
+    conn = get_connection()
+    _db_retry_execute(conn, """
+        UPDATE jobs SET apply_status = 'dry_run', agent_id = NULL,
+                       apply_duration_ms = ?, apply_error = NULL
+        WHERE url = ?
+    """, (duration_ms, url))
+    transition_state(conn, url, "ready_to_apply",
+                     reason="dry run completed; nothing submitted",
+                     metadata={"duration_ms": duration_ms}, force=True)
     _db_retry_commit(conn)
 
 

@@ -205,7 +205,7 @@ def _worker_loop_body(
     from applypilot.apply.launcher import (
         _stop_event, _worker_state, _worker_state_lock,
         _takeover_events, _handback_events, _qa_queue,
-        run_job, acquire_job, mark_result, release_lock,
+        run_job, acquire_job, mark_result, mark_dry_run, release_lock,
     )
     # ── Reconnect probe ───────────────────────────────────────────────────────
     # If a previous run was killed while Chrome was running, adopt the existing
@@ -226,7 +226,7 @@ def _worker_loop_body(
 
         job = acquire_job(target_url=_effective_target, min_score=min_score,
                           max_score=max_score, max_age_days=max_age_days,
-                          worker_id=worker_id)
+                          worker_id=worker_id, dry_run=dry_run)
         if not job:
             if not continuous:
                 add_event(f"[W{worker_id}] Queue empty")
@@ -324,6 +324,13 @@ def _worker_loop_body(
                     _log_failed_attempt(job, reason, worker_id, duration_ms, True)
                     failed += 1
                     _stop_event.set()
+                    break
+                elif result == "applied" and dry_run:
+                    # A dry run never submits: never record it as applied.
+                    mark_dry_run(job["url"], duration_ms=duration_ms)
+                    add_event(f"[W{worker_id}] Dry run OK (not submitted): {(job.get('title') or '')[:30]}")
+                    applied += 1  # counts toward --limit so the worker moves on
+                    update_state(worker_id, jobs_applied=applied, jobs_done=applied + failed)
                     break
                 elif result == "applied":
                     mark_result(job["url"], "applied", duration_ms=duration_ms)
