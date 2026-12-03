@@ -178,3 +178,12 @@ def test_pay_floor_compares_base_not_ote(tmp_path, rules):
     assert verdict(low_base, r)[:2] == ("skip", "pay_floor")
     ok_base = job(desc="Base salary $60,000 per year, OTE $96,000.")
     assert verdict(ok_base, r) is None
+
+
+@pytest.mark.parametrize("ask", [
+    "Application Question(s):\n* Do the stated earnings meet your expectations?",
+    "Apply: send your resume and a short note on your best self-sourced deal.",
+])
+def test_application_questions_and_notes_are_manual(ask, rules):
+    v = verdict(job(desc="Base salary $60,000 per year.\n" + ask), rules)
+    assert v and v[0] == "manual", v

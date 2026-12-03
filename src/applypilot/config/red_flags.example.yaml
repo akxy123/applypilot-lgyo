@@ -104,6 +104,8 @@ manual:
       - 'include a (short |brief )?(note|message|paragraph)'
       - 'in your (cover )?(note|message|email|application),? (tell|share|describe|explain|let us know)'
       - '\bscreening questions\b'
+      - '\bapplication question(s|\(s\))?\s*:'
+      - '(send|include|submit|attach)[^.\n]{0,40}\b(short |brief )?note (on|about|describing)'
       - 'subject line'
   unsupported_ats:
     # Application systems the apply agent has no verified support for.
