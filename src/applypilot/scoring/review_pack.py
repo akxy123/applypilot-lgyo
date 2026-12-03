@@ -12,7 +12,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from applypilot import config
+from applypilot import config, pay
 from applypilot import settings as settings_mod
 from applypilot.database import SCORER_VERSION, get_connection
 from applypilot.scoring.presubmit import check_package
@@ -39,7 +39,7 @@ def _text(path: str | None) -> str:
 
 
 def _salary_line(job: dict) -> str:
-    return f"- Listed salary: {job.get('salary') or 'not stated'}"
+    return f"- Listed salary: {pay.listed_salary(job)}"
 
 
 def _description(job: dict) -> str:
@@ -72,7 +72,7 @@ def build_review_pack(conn=None) -> tuple[str, int]:
             f"- Company: {job.get('company') or 'unknown'}",
             f"- Job link: {job.get('url')}",
             f"- Apply link: {job.get('application_url') or 'none'}",
-            f"- Location: {job.get('location') or 'N/A'}  |  Salary: {job.get('salary') or 'not stated'}",
+            f"- Location: {job.get('location') or 'N/A'}  |  Salary: {pay.listed_salary(job)}",
             f"- Scorer reasoning: {(job.get('score_reasoning') or '').strip()}",
             f"- Manual review: {job.get('red_flag_rule') or 'no'}",
             f"- Pre-submit check: {result}", "",

@@ -166,7 +166,7 @@ def _first_asserted_match(patterns, text: str) -> str | None:
 
 _MONEY = re.compile(
     r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?"
-    r"(?:\s*(?:-|–|to)\s*\$?\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?)?"
+    r"(?:\s*(?:-|–|—|to)\s*\$?\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?)?"
     r"(?P<unit>[^.\n$,;(]{0,25})",
     re.IGNORECASE,
 )
