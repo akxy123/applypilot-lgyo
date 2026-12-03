@@ -41,7 +41,8 @@ BANNED_WORDS: list[str] = [
 # letters before this existed.
 CL_BANNED_PATTERNS: list[tuple[str, str]] = [
     ("align with", r"\balign(s|ed|ing)?\s+with\b"),
-    ("demonstrate", r"\bdemonstrat\w*\b"),
+    # The verb only: "product demonstrations" is a sales skill, not filler.
+    ("demonstrate", r"\bdemonstrat(e|es|ed|ing)\b"),
     ("happy to walk through", r"\bhappy to walk (you\s+)?through\b"),
     ("resonate", r"\bresonat\w*\b"),
 ]
