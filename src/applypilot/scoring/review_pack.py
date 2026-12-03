@@ -46,6 +46,8 @@ def build_review_pack(conn=None) -> tuple[str, int]:
     for number, job in enumerate(jobs, 1):
         check = check_package(conn, job, profile, master, settings)
         result = "PASS" if check.passed else "FAIL: " + "; ".join(check.reasons)
+        if config.is_manual_ats(job.get("application_url")):
+            result += " (apply by hand: this site is never auto-applied)"
         lines += [
             f"## {number}. {job.get('title') or 'untitled'}  (score {job.get('fit_score')}/10)", "",
             f"- Company: {job.get('company') or 'unknown'}",
