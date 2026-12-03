@@ -22,6 +22,7 @@ from applypilot.database import get_connection, get_jobs_by_stage, transition_st
 from applypilot.llm import get_client
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
 from applypilot.scoring.validator import (
+    is_job_board,
     sanitize_text,
     validate_json_fields,
 )
@@ -397,7 +398,7 @@ def tailor_resume(
     company = display_company(job)
     job_text = (
         f"TITLE: {job['title']}\n"
-        f"COMPANY: {company or 'unknown (aggregator listing; employer may be named in the description)'}\n"
+        f"COMPANY: {company or UNKNOWN_COMPANY_FIELD}\n"
         f"LOCATION: {job.get('location', 'N/A')}\n\n"
         f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
     )
@@ -551,9 +552,15 @@ def display_company(job: dict) -> str:
     ``resolve_company_key``.
     """
     company = (job.get("company") or "").strip()
-    if company:
+    if company and not is_job_board(company):
         return company
-    return resolve_company_key(job) or ""
+    key = resolve_company_key(job) or ""
+    return "" if is_job_board(key) else key
+
+
+UNKNOWN_COMPANY_FIELD = (
+    'unknown. Do not name any company; refer to the employer only as "your team".'
+)
 
 
 def _name_parts(profile: dict) -> tuple[str, str]:

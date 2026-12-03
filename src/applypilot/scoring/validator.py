@@ -79,6 +79,40 @@ FABRICATION_WATCHLIST: set[str] = {
 
 REQUIRED_SECTIONS: set[str] = {"SUMMARY", "TECHNICAL SKILLS", "EXPERIENCE", "PROJECTS", "EDUCATION"}
 
+# Job boards and aggregators. A listing's source is never its employer, so
+# none of these may be presented as the company in a resume or letter.
+JOB_BOARD_NAMES: tuple[str, ...] = (
+    "indeed", "linkedin", "glassdoor", "ziprecruiter", "google jobs",
+    "simplyhired", "monster", "dice", "talent.com", "careerjet",
+)
+_JOB_BOARD_RE = re.compile(
+    r"\b(" + "|".join(re.escape(b) for b in JOB_BOARD_NAMES) + r")\b", re.IGNORECASE
+)
+
+
+def is_job_board(name: str | None) -> bool:
+    """True when ``name`` is a job board / aggregator rather than an employer."""
+    n = (name or "").strip().lower()
+    if not n:
+        return False
+    n = re.sub(r"[\s,.]*\b(inc|llc|ltd|corp|corporation)\.?$", "", n).strip()
+    n = n.removesuffix(".com")
+    # "Google" alone is a real employer; only "Google Jobs" is the board.
+    return n in JOB_BOARD_NAMES or f"{n}.com" in JOB_BOARD_NAMES
+
+
+def job_boards_named(text: str, company: str | None = None) -> list[str]:
+    """Job-board names mentioned in ``text``, ignoring the real employer's own name."""
+    own = (company or "").strip().lower()
+    found: list[str] = []
+    for m in _JOB_BOARD_RE.finditer(text or ""):
+        name = m.group(1).lower()
+        if own and (name == own or name in own.split()):
+            continue  # the posting really is at this company
+        if name not in found:
+            found.append(name)
+    return found
+
 
 # ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -322,11 +356,13 @@ def validate_tailored_resume(text: str, profile: dict, original_text: str = "") 
 
 # ── Cover Letter Validation ──────────────────────────────────────────────
 
-def validate_cover_letter(text: str) -> dict:
+def validate_cover_letter(text: str, company: str | None = None) -> dict:
     """Programmatic validation of a cover letter.
 
     Args:
         text: The cover letter text to validate.
+        company: The posting's employer ('' / None when unknown). Used to
+            reject letters that present a job board as the employer.
 
     Returns:
         {"passed": bool, "errors": list[str]}
@@ -338,6 +374,15 @@ def validate_cover_letter(text: str) -> dict:
     # 1. Em dashes
     if "\u2014" in text or "\u2013" in text:
         errors.append("Contains em dash or en dash.")
+
+    # 1b. A job board is never the employer. Any mention is rejected so the
+    # letter is regenerated.
+    boards = job_boards_named(text, company)
+    if boards:
+        errors.append(
+            f"Names a job board ({', '.join(boards)}); the listing source is not the employer. "
+            'Remove it; if the company is unknown, say "your team".'
+        )
 
     # 2. Banned words (style warning, not hard error — judge layer evaluates tone)
     found = [w for w in BANNED_WORDS if re.search(r"\b" + re.escape(w) + r"\b", text_lower)]

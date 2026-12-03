@@ -69,7 +69,7 @@ PARAGRAPH 1 — HOOK (4-6 sentences, ~80 words): Open with a specific thing YOU 
 PARAGRAPH 2 — EVIDENCE (4-6 sentences, ~120 words): Pick 2 achievements from the resume that are MOST relevant to THIS job. For each, name the problem, the concrete action you took (specific tools, architecture decisions), and the quantified outcome. Use numbers. Frame each as solving their problem, not listing your accomplishments.{projects_hint}{metrics_hint}
 
 PARAGRAPH 3 — COMPANY FIT (3-4 sentences, ~70 words): Reference one specific thing about the company from the job description (a product, a technical challenge, a team structure). Connect it to your experience with a concrete parallel, not a generic nod. Show you've read the posting and that you've solved a similar shape of problem.
-If COMPANY is marked unknown, infer the employer from the job description. If the description doesn't name it either, write about the team's product and problem domain WITHOUT naming any company. NEVER treat the job board the listing came from (LinkedIn, Indeed, etc.) as the employer.
+The employer is exactly the COMPANY field. If COMPANY is unknown, do NOT name any company, not even one mentioned in the description: refer to the employer only as "your team" and write about the team's product and problem domain. NEVER treat a job board (Indeed, LinkedIn, Glassdoor, ZipRecruiter, Google Jobs) as the employer, and never mention any company other than the COMPANY field.
 
 PARAGRAPH 4 — CLOSE (2 sentences, ~30 words): Offer to go deeper on one or two SPECIFIC topics from your evidence paragraph, naming the actual system, migration, or metric. Write the offer in your own words; do not use stock closers ("Happy to walk through...", "I'd welcome the chance to discuss..."). Then sign off.
 
@@ -151,12 +151,13 @@ def generate_cover_letter(
         (letter, validation) — the best attempt and its validate_cover_letter
         verdict. Callers must check validation["passed"] before shipping.
     """
-    from applypilot.scoring.tailor import display_company
+    from applypilot.scoring.tailor import UNKNOWN_COMPANY_FIELD, display_company
 
+    # One isolated call per posting: only this job's own text is sent.
     company = display_company(job)
     job_text = (
         f"TITLE: {job['title']}\n"
-        f"COMPANY: {company or 'unknown (aggregator listing; employer may be named in the description)'}\n"
+        f"COMPANY: {company or UNKNOWN_COMPANY_FIELD}\n"
         f"LOCATION: {job.get('location', 'N/A')}\n\n"
         f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
     )
@@ -188,7 +189,7 @@ def generate_cover_letter(
         letter = sanitize_text(letter)  # auto-fix em dashes, smart quotes
         letter = _strip_preamble(letter)  # "Here is the letter:" before "Dear ..."
 
-        validation = validate_cover_letter(letter)
+        validation = validate_cover_letter(letter, company)
         if validation["passed"]:
             return letter, validation
 
