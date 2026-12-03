@@ -144,3 +144,11 @@ def test_screen_jobs_persists_and_scorer_never_sees_skips(tmp_db, seed_job, monk
         ("skip", "commission_only", "archived")
     assert rows["form"]["red_flag_action"] == "manual"
     assert "https://example.com/job/form" not in [j["url"] for j in get_jobs_by_stage(conn, "pending_apply", min_score=0)]
+
+
+def test_skipped_postings_are_not_pending_scoring(tmp_db, seed_job):
+    from applypilot.database import get_stats
+    conn = tmp_db()
+    seed_job(conn, url_suffix="s", fit_score=None, red_flag_action="skip", red_flag_rule="contract")
+    seed_job(conn, url_suffix="p", fit_score=None)
+    assert get_stats(conn)["unscored"] == 1
