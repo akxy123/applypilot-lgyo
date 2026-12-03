@@ -223,10 +223,11 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
             try:
                 conn.execute(
                     "INSERT INTO jobs (url, title, salary, description, location, site, strategy, discovered_at, "
-                    "full_description, application_url, detail_scraped_at, posted_at, state) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "full_description, application_url, detail_scraped_at, posted_at, state, company) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (url, title, salary, description, location_str, site_label, strategy, now,
-                     full_description, apply_url, detail_scraped_at, posted_at, initial_state),
+                     full_description, apply_url, detail_scraped_at, posted_at, initial_state,
+                     (_company or "").strip() or None),
                 )
                 conn.execute(
                     "INSERT INTO job_state_transitions "
@@ -237,6 +238,11 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
                 counts["new"] += 1
             except sqlite3.IntegrityError:
                 counts["existing"] += 1
+                if (_company or "").strip():
+                    # Fill in the employer on rows saved without it.
+                    conn.execute(
+                        "UPDATE jobs SET company = ? WHERE url = ? AND (company IS NULL OR company = '')",
+                        (_company.strip(), url))
 
     write_with_retry(conn, _do_inserts)
     return counts["new"], counts["existing"]
