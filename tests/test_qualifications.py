@@ -93,3 +93,12 @@ def test_cover_letter_rejects_added_degree(tmp_db, monkeypatch):
                                                    max_retries=0)
     assert not validation["passed"]
     assert any("mba degree" in e for e in validation["errors"])
+
+
+def test_revenue_wording_must_match_the_resume():
+    master = "Generated $410,000 in closed-won revenue at Acme Analytics."
+    for bad in ("I closed $410,000 in new SaaS revenue.", "I closed $410,000 in SaaS revenue.",
+                "I added $410,000 in new ARR."):
+        assert qualification_errors(bad, {}, master), bad
+    assert qualification_errors("I closed $410,000 in closed-won revenue.", {}, master) == []
+    assert qualification_errors("I closed $410,000 against a quota.", {}, master) == []

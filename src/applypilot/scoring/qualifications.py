@@ -97,9 +97,32 @@ def degree_kinds(text: str) -> set[str]:
     return {kind for kind, pat in DEGREE_PATTERNS.items() if pat.search(text or "")}
 
 
+_REVENUE_TERMS = ("arr", "mrr", "annual recurring revenue", "net new revenue", "net-new revenue",
+                  "new revenue", "new saas revenue", "new business revenue", "new logo revenue", "bookings")
+
+
+def revenue_wording_errors(text: str, master_resume: str) -> list[str]:
+    """Revenue must be described the way the master resume describes it.
+
+    "closed-won revenue" may not become "new ARR", "new SaaS revenue" or
+    plain "SaaS revenue".
+    """
+    errors: list[str] = []
+    low, master = (text or "").lower(), (master_resume or "").lower()
+    for term in _REVENUE_TERMS:
+        pat = r"\b" + re.escape(term) + r"\b"
+        if re.search(pat, low) and not re.search(pat, master):
+            errors.append(f'Uses "{term}", which the master resume does not; keep its revenue wording.')
+    for figure in re.findall(r"(\$[\d,.]+[km]?) in closed-won revenue", master):
+        said = re.search(re.escape(figure) + r" in ((?:[\w-]+ ){0,3})revenue", low)
+        if said and "closed-won" not in said.group(1):
+            errors.append(f'Reworded "{figure} in closed-won revenue" as "{said.group(0)}"; use "closed-won revenue".')
+    return errors
+
+
 def qualification_errors(text: str, profile: dict, master_resume: str) -> list[str]:
     """Errors for claims that exceed the profile's years or the resume's degrees."""
-    errors: list[str] = []
+    errors: list[str] = revenue_wording_errors(text, master_resume)
     allowed_years = profile_years(profile)
     if allowed_years is not None:
         for phrase, years, strictly_more in years_claims(text):
