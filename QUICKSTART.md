@@ -48,6 +48,21 @@ Setup shows you where the `applypilot` program is (`.venv/bin/applypilot` on Mac
 
 There is a cap of **15** packages and 15 live applications a day.
 
+## How much your plan covers (an estimate)
+
+**These are estimates from a single day of use on one Pro plan, not a promise.** Anthropic sets the plan limits and can change them, and anything else you do with Claude draws on the same allowance.
+
+| One... | Roughly uses |
+|---|---|
+| job scored | 2,000 input and 300 output tokens |
+| application package (resume, review, cover letter) | 25,000 input and 5,000 output tokens |
+| application form filled | the most by far: about 3 to 4 packages' worth (tokens not measured; judged from reported cost) |
+
+- **Pro, comfortably per day (estimate):** score about 200 new jobs, write 5 to 10 packages and fill 3 to 5 forms.
+- **Max (estimate):** the built-in cap of 15 packages and 15 applications a day, with a few hundred jobs scored.
+
+`applypilot status` shows today's usage. If you hit your limit, ApplyPilot stops and tells you when it resets.
+
 ## Going live, one step at a time
 
 1. Do a dry run on a posting you care about: `applypilot apply --url <posting link> --limit 1 --workers 1`
@@ -55,7 +70,11 @@ There is a cap of **15** packages and 15 live applications a day.
 3. Submit it: add `--live` to the same command. **Watch the Chrome window** until you see the confirmation.
 4. Do your first 10 live applications this way, one at a time with `--url`. Only then consider more at once.
 
-Some postings are left for you to apply to by hand, including all Workday sites (each needs its own account), forms that ask custom questions, and "email us your resume".
+Some postings are left for you to apply to by hand, including all Workday sites (each needs its own account), forms that ask custom questions, and "email us your resume". `applypilot manual` lists them with the reason, the posting link and where the resume and cover letter are.
+
+**Workday and any other site that wants an account or login goes on that manual list.** ApplyPilot's dry run never creates an account, and Workday is never auto-applied: sign in yourself and upload the documents listed there.
+
+**If a live application pauses** (usually a "Verify you are human" box), nothing has been sent yet. Do the check yourself in the Chrome window, then type `done` in the terminal where `applypilot apply` is running. A **Done** button may not appear in the browser. Wait for the confirmation.
 
 ## Never
 
@@ -66,4 +85,12 @@ Some postings are left for you to apply to by hand, including all Workday sites 
 
 ## Something broke?
 
-Open an issue at [github.com/akxy123/applypilot-lgyo/issues](https://github.com/akxy123/applypilot-lgyo/issues). Say what you typed, what you expected and the error text. **Issues are public: include no names, emails, phone numbers, resume text, or the jobs you applied to.**
+**macOS has not been tested end to end yet.** If you use a Mac, please report any problem, however small.
+
+**Sending it to your coach (privately):**
+
+- the command you typed and the full error text
+- the section of `review_for_ai.md` for the job involved, if it is about one job (it contains your resume details, so send it privately, never in a GitHub issue)
+- **never** the `.env` file, a password, or a sign-in code
+
+**Reporting it publicly:** Open an issue at [github.com/akxy123/applypilot-lgyo/issues](https://github.com/akxy123/applypilot-lgyo/issues). Say what you typed, what you expected and the error text. **Issues are public: include no names, emails, phone numbers, resume text, or the jobs you applied to.**

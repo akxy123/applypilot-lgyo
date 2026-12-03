@@ -276,6 +276,9 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     # Backfill `state` for any jobs still at the default (added 2026-04-24).
     backfill_states(conn)
 
+    # The threshold may have changed since a state was written.
+    enforce_score_threshold(conn)
+
     return conn
 
 
@@ -612,10 +615,16 @@ def transition_state(conn: sqlite3.Connection, job_url: str, to_state: str,
     if to_state not in VALID_STATES:
         raise ValueError(f"Unknown state: {to_state!r}")
 
-    row = conn.execute("SELECT state FROM jobs WHERE url = ?", (job_url,)).fetchone()
+    row = conn.execute("SELECT state, fit_score FROM jobs WHERE url = ?", (job_url,)).fetchone()
     if not row:
         raise ValueError(f"Job not found: {job_url}")
-    from_state = row["state"] if isinstance(row, sqlite3.Row) else row[0]
+    from_state, fit_score = row[0], row[1]
+
+    # A job below the threshold is never ready to apply, whoever asks.
+    if to_state == "ready_to_apply" and fit_score is not None and fit_score < configured_min_score():
+        to_state = "low_score"
+        reason = f"{reason or 'ready'} (score {fit_score} is below the threshold)"
+        force = True
 
     if not force:
         allowed = VALID_TRANSITIONS.get(from_state, frozenset())
@@ -658,6 +667,33 @@ def state_history(conn: sqlite3.Connection, job_url: str) -> list[dict]:
             {"from_state": r[0], "to_state": r[1], "at": r[2],
              "reason": r[3], "metadata": r[4]}
             for r in rows]
+
+
+def enforce_score_threshold(conn: sqlite3.Connection | None = None) -> tuple[int, int]:
+    """Make stored states agree with settings scoring.min_score.
+
+    Moves ``ready_to_apply`` jobs below the threshold to ``low_score``, and
+    brings packaged ``low_score`` jobs back when the threshold has been lowered
+    far enough. Returns (demoted, restored).
+    """
+    if conn is None:
+        conn = get_connection()
+    threshold = configured_min_score()
+    demote = [r[0] for r in conn.execute(
+        "SELECT url FROM jobs WHERE state = 'ready_to_apply' AND fit_score < ?", (threshold,))]
+    restore = [r[0] for r in conn.execute(
+        "SELECT url FROM jobs WHERE state = 'low_score' AND fit_score >= ? AND applied_at IS NULL "
+        "AND COALESCE(tailored_resume_path, '') != '' AND COALESCE(cover_letter_path, '') != ''",
+        (threshold,))]
+    for url in demote:
+        transition_state(conn, url, "low_score", reason=f"below score threshold {threshold}", force=True)
+    for url in restore:
+        transition_state(conn, url, "ready_to_apply", reason=f"meets score threshold {threshold}", force=True)
+    if demote or restore:
+        commit_with_retry(conn)
+        _log.info("Score threshold %d: %d job(s) no longer ready to apply, %d ready again",
+                  threshold, len(demote), len(restore))
+    return len(demote), len(restore)
 
 
 def backfill_states(conn: sqlite3.Connection | None = None) -> dict[str, int]:
@@ -739,8 +775,8 @@ def backfill_states(conn: sqlite3.Connection | None = None) -> dict[str, int]:
             state = "archived"
         # Low-score precedence is HIGHER than tailored/ready_to_apply because
         # a job below threshold is not apply-eligible even if artifacts exist
-        # (this happens when the score threshold tightened 7 → 8 after tailoring).
-        elif fit_score is not None and fit_score < 8:
+        # (this happens when the threshold is raised after tailoring).
+        elif fit_score is not None and fit_score < configured_min_score():
             state = "low_score"
         elif tailored_path and cover_path and app_url:
             state = "ready_to_apply"
