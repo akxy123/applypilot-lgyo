@@ -1676,6 +1676,15 @@ def acquire_job(target_url: str | None = None,
                     len(candidates), active_ats,
                 )
 
+        if row and not dry_run:
+            # Daily cap on live submissions; in-flight live applies count too.
+            from applypilot import daily_cap
+            in_flight = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE apply_status = 'in_progress'").fetchone()[0]
+            if daily_cap.submissions_today(conn) + in_flight >= daily_cap.cap():
+                logger.info("acquire_job: daily cap of %d live submissions reached", daily_cap.cap())
+                row = None
+
         if row and target_url:
             # An explicitly targeted job is checked too: a failing package is
             # never handed to the apply agent (Fix 8).

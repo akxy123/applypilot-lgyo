@@ -381,6 +381,38 @@ def apply(
     )
 
 
+def _print_daily_usage() -> None:
+    """Today's caps, Claude token usage by stage, and any usage-limit stop."""
+    from applypilot import daily_cap
+    from applypilot.claude_code import current_usage_limit, format_reset
+    from applypilot.database import get_connection
+
+    conn = get_connection()
+    cap = daily_cap.cap()
+    table = Table(title="\nToday (local time)", show_header=True, header_style="bold magenta")
+    table.add_column("Item", style="bold")
+    table.add_column("Used", justify="right")
+    table.add_column("Remaining", justify="right")
+    table.add_row("Tailored packages", f"{daily_cap.packages_today(conn)}/{cap}",
+                  str(daily_cap.packages_remaining(conn)))
+    table.add_row("Live submissions", f"{daily_cap.submissions_today(conn)}/{cap}",
+                  str(daily_cap.submissions_remaining(conn)))
+    start, end = daily_cap.local_day_bounds_utc()
+    for stage, calls, tin, tout in conn.execute(
+        "SELECT stage, COUNT(*), SUM(input_tokens + cache_read_tokens + cache_creation_tokens), "
+        "SUM(output_tokens) FROM llm_usage WHERE ts >= ? AND ts < ? GROUP BY stage ORDER BY stage",
+        (start, end),
+    ).fetchall():
+        table.add_row(f"Claude tokens: {stage}", f"{calls} calls, {tin or 0:,} in / {tout or 0:,} out", "")
+    console.print(table)
+    limit = current_usage_limit()
+    if limit:
+        resets = limit.get("resets_at")
+        from datetime import datetime
+        when = format_reset(datetime.fromisoformat(resets)) if resets else "unknown"
+        console.print(f"[red]Claude usage limit reached; resets {when}.[/red]")
+
+
 @app.command()
 def status() -> None:
     """Show pipeline statistics from the database."""
@@ -413,6 +445,8 @@ def status() -> None:
         summary.add_row("Needs human review", str(stats["needs_human"]))
 
     console.print(summary)
+
+    _print_daily_usage()
 
     # Score distribution
     if stats["score_distribution"]:

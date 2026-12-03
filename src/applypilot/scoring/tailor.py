@@ -906,6 +906,14 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
                  skipped_by_cap, cap)
     jobs = capped_jobs
 
+    # Daily cap on tailored packages (settings llm.daily_cap, local calendar day).
+    from applypilot import daily_cap
+    remaining = daily_cap.packages_remaining(conn)
+    if len(jobs) > remaining:
+        log.info("Daily cap: %d of %d tailored packages left today; tailoring %d of %d job(s).",
+                 remaining, daily_cap.cap(), remaining, len(jobs))
+        jobs = jobs[:remaining]
+
     conn.commit()  # Close read transaction before long LLM phase
 
     if not jobs:
