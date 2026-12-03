@@ -31,7 +31,7 @@ Sign in with your Claude account if asked, then type `/setup` and follow along. 
 
 ## What setup asks
 
-- Your resume (as plain text), contact details, work authorization and pay expectations
+- Your resume (as plain text), contact details, work authorization, and (optionally) a target base, target OTE and lowest base you would accept. With no target, forms get "Negotiable" or the middle of the posted range
 - The job titles and locations you want
 - Your real skills. Resumes may only list skills from this list.
 - The demographic questions forms ask (gender, race/ethnicity, veteran and disability status). Your true answers are sent; ApplyPilot does not pick "I don't wish to answer" for you (`apply: decline_demographics: true` in `settings.yaml` allows it). A blank one is left empty, or asked of you if a form requires it.

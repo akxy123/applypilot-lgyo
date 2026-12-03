@@ -111,15 +111,17 @@ def _setup_profile() -> dict:
 
     # -- Compensation --
     console.print("\n[bold cyan]Compensation[/bold cyan]")
-    salary = Prompt.ask("Expected annual salary (number)", default="")
-    salary_currency = Prompt.ask("Currency", default="USD")
-    salary_range = Prompt.ask("Acceptable range (e.g. 80000-120000)", default="")
-    range_parts = salary_range.split("-") if "-" in salary_range else [salary, salary]
+    console.print("[dim]All optional: press Enter to skip. Without a target, forms get \"Negotiable\" "
+                  "or the middle of the posted range.[/dim]")
+    target_base = Prompt.ask("Target base salary (yearly number)", default="").strip()
+    target_ote = Prompt.ask("Target OTE, total on-target earnings (yearly number)", default="").strip()
+    floor_base = Prompt.ask("Lowest base you would accept (skips postings that top out below it)", default="").strip()
     profile["compensation"] = {
-        "salary_expectation": salary,
-        "salary_currency": salary_currency,
-        "salary_range_min": range_parts[0].strip(),
-        "salary_range_max": range_parts[1].strip() if len(range_parts) > 1 else range_parts[0].strip(),
+        "target_base": target_base,
+        "target_ote": target_ote,
+        "floor_base": floor_base,
+        "salary_expectation": target_base,
+        "salary_currency": Prompt.ask("Currency", default="USD"),
     }
 
     # -- Experience --

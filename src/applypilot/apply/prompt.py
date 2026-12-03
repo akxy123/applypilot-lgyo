@@ -12,7 +12,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from applypilot import config, settings
+from applypilot import config, pay, settings
 from applypilot.database import get_all_qa
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,9 @@ _DECLINE = re.compile(
     r"|(do not|don.?t) (wish|want) to (answer|say|disclose|identify|self)",
     re.IGNORECASE,
 )
+
+
+_PAY_QUESTION = re.compile(r"salary|compensation|\bOTE\b|\bpay\b|earnings|hourly rate", re.IGNORECASE)
 
 
 def _is_decline_answer(text: str) -> bool:
@@ -82,7 +85,6 @@ def _build_profile_summary(profile: dict) -> str:
     p = profile
     personal = p["personal"]
     work_auth = p["work_authorization"]
-    comp = p["compensation"]
     exp = p.get("experience", {})
     avail = p.get("availability", {})
     eeo = p.get("eeo_voluntary", {})
@@ -129,8 +131,10 @@ def _build_profile_summary(profile: dict) -> str:
         lines.append(f"Work Permit: {work_auth['work_permit_type']}")
 
     # Compensation
-    currency = comp.get("salary_currency", "USD")
-    lines.append(f"Salary Expectation: ${comp['salary_expectation']} {currency}")
+    pref = pay.preference(p)
+    stated = [f"{name} {pref[key]:,} {pref['currency']}"
+              for name, key in (("target base", "base"), ("target OTE", "ote")) if pref[key]]
+    lines.append(f"Salary Preference: {', '.join(stated) if stated else 'none (see SALARY)'}")
 
     # Experience
     if exp.get("years_of_experience_total"):
@@ -227,45 +231,31 @@ Do NOT fill out forms for jobs that are clearly onsite in a non-acceptable locat
 
 
 def _build_salary_section(profile: dict) -> str:
-    """Build the salary negotiation instructions.
-
-    Adapts floor, range, and currency from the profile's compensation section.
-    """
-    comp = profile["compensation"]
-    currency = comp.get("salary_currency", "USD")
-    floor = comp["salary_expectation"]
-    range_min = comp.get("salary_range_min", floor)
-    range_max = comp.get("salary_range_max", str(int(floor) + 20000) if floor.isdigit() else floor)
-    conversion_note = comp.get("currency_conversion_note", "")
-
-    # Compute example hourly rates at 3 salary levels
-    try:
-        floor_int = int(floor)
-        examples = [
-            (f"${floor_int // 1000}K", floor_int // 2080),
-            (f"${(floor_int + 25000) // 1000}K", (floor_int + 25000) // 2080),
-            (f"${(floor_int + 55000) // 1000}K", (floor_int + 55000) // 2080),
-        ]
-        hourly_line = ", ".join(f"{sal} = ${hr}/hr" for sal, hr in examples)
-    except (ValueError, TypeError):
-        hourly_line = "Divide annual salary by 2080"
-
-    # Currency conversion guidance
-    if conversion_note:
-        convert_line = f"Posting is in a different currency? -> {conversion_note}"
+    """How to answer pay questions: the candidate's preference, else nothing made up."""
+    pref = pay.preference(profile)
+    cur = pref["currency"]
+    lines = ["== SALARY =="]
+    if pref["base"] or pref["ote"]:
+        if pref["base"]:
+            lines.append(f"Target base: {pref['base']:,} {cur}.")
+        if pref["ote"]:
+            lines.append(f"Target OTE (total on-target earnings): {pref['ote']:,} {cur}.")
+        lines.append(
+            "ALWAYS answer from these figures, whatever the posting shows: base or salary questions get the "
+            "target base, OTE or total compensation questions get the target OTE. Where only one of the two is "
+            "given, use it and say which it is. Asked for a range: the target up to 10% above it. "
+            "Hourly: the target base divided by 2080.")
     else:
-        convert_line = "Posting is in a different currency? -> Target midpoint of their range. Convert if needed."
-
-    return f"""== SALARY (think, don't just copy) ==
-${floor} {currency} is the FLOOR. Never go below it. But don't always use it either.
-
-Decision tree:
-1. Job posting shows a range (e.g. "$120K-$160K")? -> Answer with the MIDPOINT ($140K).
-2. Title says Senior, Staff, Lead, Principal, Architect, or level II/III/IV? -> Minimum $110K {currency}. Use midpoint of posted range if higher.
-3. {convert_line}
-4. No salary info anywhere? -> Use ${floor} {currency}.
-5. Asked for a range? -> Give posted midpoint minus 10% to midpoint plus 10%. No posted range? -> "${range_min}-${range_max} {currency}".
-6. Hourly rate? -> Divide your annual answer by 2080. ({hourly_line})"""
+        lines.append(
+            "The candidate gave NO salary preference. Do not invent one.\n"
+            "- Free-text field (or asked for a range in text): answer \"Negotiable\".\n"
+            "- Numeric-only field, posting shows a range: enter the midpoint of that range (base for a base "
+            "question, OTE for an OTE question; hourly: divide by 2080).\n"
+            "- Numeric-only field, no posted range: enter \"Negotiable\" if the field takes it, otherwise 0 if "
+            "it takes that, or leave it empty if optional.")
+    if pref["floor"]:
+        lines.append(f"Never state or accept a base below {pref['floor']:,} {cur}.")
+    return "\n".join(lines)
 
 
 def _build_screening_section(profile: dict) -> str:
@@ -559,6 +549,8 @@ def _build_qa_section(doc_format: str | None = None) -> str:
     if not _decline_allowed():
         # Answers remembered from earlier forms must not bring declining back.
         all_qa = [qa for qa in all_qa if not _is_decline_answer(qa["answer_text"])]
+    all_qa = [qa for qa in all_qa
+              if not (qa["answer_source"] == "agent" and _PAY_QUESTION.search(qa["question_text"]))]
     if not all_qa:
         return ""
 

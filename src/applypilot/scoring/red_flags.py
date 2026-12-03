@@ -312,7 +312,8 @@ def evaluate(job: dict, rules: dict, *, profile: dict | None = None,
             return SKIP, "performance_pay_without_base", f"matched {hit.strip()!r}; no base pay stated"
 
     if (r := on(skip, "pay_floor")) is not None:
-        floor = float(r.get("annual_minimum") or 0)
+        from applypilot import pay as candidate_pay
+        floor = float(candidate_pay.preference(profile)["floor"] or r.get("annual_minimum") or 0)
         if floor > 0:
             pay = base_annual_pay(job)
             if pay is not None and pay < floor:
