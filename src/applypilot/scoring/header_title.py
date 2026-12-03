@@ -26,7 +26,9 @@ _KEEP = re.compile(r"[^\w\s&/+'-]", re.UNICODE)
 
 def clean_posting_title(title: str) -> str:
     """Posting title without emoji, punctuation, or trailing qualifiers."""
-    text = unicodedata.normalize("NFKC", title or "")
+    # Some scrapers store emoji as literal escape text ("🚀").
+    text = re.sub(r"\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}", " ", title or "")
+    text = unicodedata.normalize("NFKC", text)
     # Drop emoji / pictographs / symbols (Unicode categories So, Sk, Cs, Co).
     text = "".join(ch for ch in text if unicodedata.category(ch) not in ("So", "Sk", "Cs", "Co"))
     text = _SEPARATORS.split(text, maxsplit=1)[0]

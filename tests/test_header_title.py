@@ -49,3 +49,9 @@ def test_header_mode_from_settings(tmp_path, monkeypatch):
 def test_invalid_mode_rejected():
     with pytest.raises(ValueError):
         header_title({"title": "X"}, PROFILE, "model")
+
+
+def test_literal_escaped_emoji_removed():
+    """Some scrapers store emoji as escape text; it must not reach the header."""
+    assert clean_posting_title(r"B2B Account Executive! 🚀") == "B2B Account Executive"
+    assert clean_posting_title(r"Closer \U0001F680 | Remote") == "Closer"
