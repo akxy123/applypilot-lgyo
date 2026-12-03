@@ -1512,10 +1512,25 @@ def acquire_job(target_url: str | None = None,
             """, (target_url, target_url, like, like,
                   target_url, target_url)).fetchone()
         else:
+            # All values below are bound as parameters (never interpolated into
+            # the SQL text). Ported from Pickle-Pixel/ApplyPilot@def1776.
             blocked_sites, blocked_patterns = _load_blocked()
-            site_filter = " AND ".join(f"site != '{s}'" for s in blocked_sites) if blocked_sites else "1=1"
-            url_filter = " AND ".join(f"url NOT LIKE '{p}'" for p in blocked_patterns) if blocked_patterns else "1=1"
-            max_score_filter = f"AND j.fit_score <= {max_score}" if max_score is not None else ""
+            blocked_sites = list(blocked_sites or [])
+            blocked_patterns = list(blocked_patterns or [])
+            if blocked_sites:
+                site_filter = f"j.site NOT IN ({','.join('?' * len(blocked_sites))})"
+            else:
+                site_filter = "1=1"
+            if blocked_patterns:
+                url_filter = " AND ".join("j.url NOT LIKE ?" for _ in blocked_patterns)
+            else:
+                url_filter = "1=1"
+            if max_score is not None:
+                max_score_filter = "AND j.fit_score <= ?"
+                max_score_params: list = [max_score]
+            else:
+                max_score_filter = ""
+                max_score_params = []
 
             # Per-worker concurrency: don't let two workers run the same company or ATS
             in_progress_rows = conn.execute(
@@ -1563,7 +1578,7 @@ def acquire_job(target_url: str | None = None,
                 FROM jobs j
                 WHERE j.tailored_resume_path IS NOT NULL
                   AND (j.apply_status IS NULL OR j.apply_status = 'failed')
-                  AND (j.apply_attempts IS NULL OR j.apply_attempts < {config.DEFAULTS["max_apply_attempts"]})
+                  AND (j.apply_attempts IS NULL OR j.apply_attempts < ?)
                   AND j.fit_score >= ?
                   AND j.application_url IS NOT NULL
                   AND j.application_url != ''
@@ -1583,7 +1598,9 @@ def acquire_job(target_url: str | None = None,
                   )
                 ORDER BY j.fit_score DESC, j.discovered_at DESC, j.url
                 LIMIT 100
-            """, (min_score, *company_excl_params, *age_params)).fetchall()
+            """, (config.DEFAULTS["max_apply_attempts"], min_score, *max_score_params,
+                  *blocked_sites, *blocked_patterns,
+                  *company_excl_params, *age_params)).fetchall()
 
             # Build in-flight buckets once, reuse for every candidate.
             # Use resolve_company_key so Greenhouse/Workday jobs (NULL company,
