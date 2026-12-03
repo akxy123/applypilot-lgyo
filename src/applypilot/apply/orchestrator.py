@@ -464,6 +464,17 @@ def _worker_loop_body(
                     relaunch = True
                     continue
 
+                elif dry_run:
+                    # A dry run that could not finish says nothing about a live
+                    # one: report it, leave the job as it was, never escalate.
+                    reason = result.split(":", 1)[-1] if ":" in result else result
+                    release_lock(job["url"])
+                    add_event(f"[W{worker_id}] Dry run stopped ({reason[:40]}): {(job.get('title') or '')[:30]}")
+                    logger.warning("Dry run stopped for %s: %s", job["url"], reason)
+                    failed += 1
+                    update_state(worker_id, jobs_failed=failed, jobs_done=applied + failed)
+                    break
+
                 else:
                     reason = result.split(":", 1)[-1] if ":" in result else result
                     # login_required: route to HITL with banner + wait

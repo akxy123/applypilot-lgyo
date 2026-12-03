@@ -33,6 +33,7 @@ from applypilot.database import (
     transition_state,
 )
 from applypilot.apply import prompt as prompt_mod
+from applypilot.apply.dry_run import BLOCKED_TOOLS as dry_run_blocked_tools
 from applypilot.claude_code import claude_subprocess_env
 from applypilot.settings import min_score as configured_min_score
 from applypilot.apply.chrome import (  # noqa: F401  (re-exports)
@@ -2145,6 +2146,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
             "mcp__gmail__list_email_labels", "mcp__gmail__create_filter",
             "mcp__gmail__list_filters", "mcp__gmail__get_filter",
             "mcp__gmail__delete_filter",
+            *(dry_run_blocked_tools if dry_run else ()),
         ]),
         "--output-format", "stream-json",
         "--verbose", "-",
