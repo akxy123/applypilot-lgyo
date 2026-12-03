@@ -746,6 +746,17 @@ def check() -> None:
 
 
 @app.command()
+def review() -> None:
+    """Write review_for_ai.md: every waiting package, to read before applying."""
+    _bootstrap()
+
+    from applypilot.scoring.review_pack import write_review_pack
+
+    path, count = write_review_pack()
+    console.print(f"{count} package(s) written to {path}")
+
+
+@app.command()
 def dashboard() -> None:
     """Generate and open the HTML dashboard in your browser."""
     _bootstrap()

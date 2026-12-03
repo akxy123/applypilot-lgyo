@@ -556,6 +556,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
         failed = sum(1 for r in checked if not r.passed)
         log.info("Pre-submit check: %d passed, %d failed (see presubmit_report.md)",
                  len(checked) - failed, failed)
+        from applypilot.scoring.review_pack import write_review_pack
+        path, _ = write_review_pack(conn)
+        log.info("Read before applying: %s", path)
     except Exception:
         log.exception("Pre-submit check failed to run; apply re-checks each job before use")
 
