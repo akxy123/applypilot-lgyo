@@ -197,7 +197,14 @@ def apply(
     max_score: Optional[int] = typer.Option(None, "--max-score", help="Maximum fit score for job selection (useful for testing on lower-score jobs)."),
     model: str = typer.Option("sonnet", "--model", "-m", help="Claude model name (sonnet | haiku | opus)."),
     continuous: bool = typer.Option(False, "--continuous", "-c", help="Run forever, polling for new jobs."),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Preview actions without submitting."),
+    live: bool = typer.Option(
+        False, "--live",
+        help="Really submit applications. Without --live, apply is a dry run: "
+             "forms are filled but nothing is submitted.",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Dry run (already the default; accepted for clarity in scripts).",
+    ),
     headless: bool = typer.Option(False, "--headless", help="Run browsers in headless mode."),
     url: Optional[str] = typer.Option(None, "--url", help="Apply to a specific job URL."),
     doc_format: str = typer.Option("docx", "--doc-format", help="Document format for resumes/cover letters: docx (default) or pdf."),
@@ -213,8 +220,13 @@ def apply(
     sessions: bool = typer.Option(False, "--sessions", help="List saved ATS sessions."),
     clear_session: Optional[str] = typer.Option(None, "--clear-session", help="Clear a saved ATS session (e.g., workday)."),
 ) -> None:
-    """Launch auto-apply to submit job applications."""
+    """Launch auto-apply. Dry run by default: pass --live to actually submit."""
     _bootstrap()
+
+    if live and dry_run:
+        console.print("[red]--live and --dry-run contradict each other; pass only one.[/red]")
+        raise typer.Exit(code=2)
+    dry_run = not live
 
     from applypilot.config import check_tier, PROFILE_PATH as _profile_path
     from applypilot.database import get_connection
@@ -335,7 +347,10 @@ def apply(
     console.print(f"  Workers:  {workers}")
     console.print(f"  Model:    {model}")
     console.print(f"  Headless: {headless}")
-    console.print(f"  Dry run:  {dry_run}")
+    if dry_run:
+        console.print("  Mode:     [green]DRY RUN[/green] (nothing is submitted; pass --live to submit)")
+    else:
+        console.print("  Mode:     [bold red]LIVE[/bold red] (applications will be submitted)")
     if fresh_sessions:
         console.print("  Sessions: [yellow]refreshing from real Chrome profile[/yellow]")
     if url:

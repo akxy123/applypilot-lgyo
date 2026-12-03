@@ -33,7 +33,8 @@ pip install --no-deps python-jobspy    # separate install (broken numpy pin in m
 pip install pydantic tls-client requests markdownify regex  # jobspy runtime deps
 applypilot init          # one-time setup: resume, profile, preferences, API keys
 applypilot run           # discover > enrich > score > tailor > cover letters
-applypilot apply         # autonomous browser-driven submission
+applypilot apply         # browser-driven form filling (dry run: nothing is submitted)
+applypilot apply --live  # the same, but actually submits applications
 applypilot track         # scan Gmail for responses and surface action items
 ```
 
@@ -170,10 +171,14 @@ Key behaviors:
 - **Per-worker status badge**: a floating badge is injected into Chrome via CDP showing the current job, status, and worker controls
 - **Company-aware scheduling**: jobs are spread across employers to avoid submitting to the same company twice in a row
 
+**`applypilot apply` is a dry run by default:** forms are filled but nothing is
+submitted. Add `--live` only when you want applications actually sent.
+
 ```bash
-applypilot apply                                  # launch with defaults (5 workers)
+applypilot apply                                  # dry run with defaults (5 workers)
+applypilot apply --live                           # submit for real
 applypilot apply --workers 3 --min-score 9        # tune parallelism and score floor
-applypilot apply --url URL --dry-run              # test a single job without submitting
+applypilot apply --url URL                        # dry run on a single job
 applypilot apply --fresh-sessions                 # refresh Chrome cookies from your real profile first
 applypilot apply --sessions                       # list saved ATS sessions
 applypilot apply --clear-session workday          # clear a specific ATS session
@@ -318,10 +323,10 @@ applypilot dashboard                     # generate and open HTML dashboard
 ### Apply
 
 ```bash
-applypilot apply                         # launch auto-apply (5 workers by default)
+applypilot apply                         # dry run: fill forms, submit nothing (default)
+applypilot apply --live                  # actually submit applications
 applypilot apply --workers 3             # parallel browser instances
 applypilot apply --min-score 9           # score floor for job selection
-applypilot apply --dry-run               # fill forms without submitting
 applypilot apply --continuous            # run forever, polling for new jobs
 applypilot apply --headless              # headless browser mode
 applypilot apply --url URL               # apply to one specific job
@@ -412,7 +417,7 @@ The auto-apply stage spawns a Claude Code subprocess with `--bypassPermissions`.
 Dry run first:
 
 ```bash
-applypilot apply --dry-run --url <job_url>
+applypilot apply --url <job_url>    # dry run is the default; nothing is submitted
 ```
 
 ---

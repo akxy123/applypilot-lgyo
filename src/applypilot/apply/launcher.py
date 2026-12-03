@@ -2007,7 +2007,7 @@ def _activate_agent_tab(port: int, timeout: float = 20.0) -> None:
 
 
 def run_job(job: dict, port: int, worker_id: int = 0,
-            model: str = "sonnet", dry_run: bool = False,
+            model: str = "sonnet", dry_run: bool = True,
             skip_tab_reset: bool = False,
             extra_context: str | None = None) -> tuple[str, int, list[dict]]:
     """Spawn a Claude Code session for one job application.

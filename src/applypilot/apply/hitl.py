@@ -529,7 +529,7 @@ def _run_hitl(
     ats_slug: str | None = None,
     total_workers: int = 1,
     model: str = "sonnet",
-    dry_run: bool = False,
+    dry_run: bool = True,
     no_hitl: bool = False,
     chrome_proc=None,
     add_event=None,

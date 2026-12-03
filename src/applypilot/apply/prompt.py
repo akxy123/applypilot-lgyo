@@ -547,7 +547,7 @@ def _build_qa_section(doc_format: str | None = None) -> str:
 
 def build_prompt(job: dict, tailored_resume: str,
                  cover_letter: str | None = None,
-                 dry_run: bool = False,
+                 dry_run: bool = True,
                  worker_id: int = 0,
                  doc_format: str = "pdf") -> str:
     """Build the full instruction prompt for the apply agent.
