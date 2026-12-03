@@ -184,6 +184,20 @@ def load_base_urls() -> dict[str, str | None]:
     return cfg.get("base_urls", {})
 
 
+def location_filter(search_cfg: dict | None) -> tuple[list[str], list[str]]:
+    """(accept, reject) patterns for non-remote job locations, from searches.yaml.
+
+    Reads location_accept / location_reject_non_remote, or the example file's
+    location.accept_patterns / reject_patterns. With no accept patterns at all
+    every location passes: the searches already name where to look.
+    """
+    cfg = search_cfg or {}
+    nested = cfg.get("location") if isinstance(cfg.get("location"), dict) else {}
+    accept = cfg.get("location_accept") or nested.get("accept_patterns") or [""]
+    reject = cfg.get("location_reject_non_remote") or nested.get("reject_patterns") or []
+    return list(accept), list(reject)
+
+
 # ---------------------------------------------------------------------------
 # Default values — referenced across modules instead of magic numbers
 # ---------------------------------------------------------------------------
