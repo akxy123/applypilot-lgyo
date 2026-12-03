@@ -128,3 +128,12 @@ def test_prompt_does_not_invite_a_year_count_the_resume_lacks():
     block = qualifications_prompt_block(PROFILE)
     assert "do not state a number of years unless the resume text itself states one" in block
     assert "never exceed 4" in block
+
+
+def test_describing_the_role_is_not_a_revenue_claim():
+    master = "Generated $410,000 in closed-won revenue at Acme Analytics."
+    ok = "Your team owns new ARR for hotel bookings. I generated $410,000 in closed-won revenue."
+    assert qualification_errors(ok, {}, master) == []
+    assert qualification_errors("I added new ARR every quarter.", {}, master)
+    assert "closed-won revenue" in __import__("applypilot.scoring.qualifications",
+                                              fromlist=["x"]).qualifications_prompt_block({})

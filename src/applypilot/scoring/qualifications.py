@@ -98,7 +98,7 @@ def degree_kinds(text: str) -> set[str]:
 
 
 _REVENUE_TERMS = ("arr", "mrr", "annual recurring revenue", "net new revenue", "net-new revenue",
-                  "new revenue", "new saas revenue", "new business revenue", "new logo revenue", "bookings")
+                  "new revenue", "new saas revenue", "new business revenue", "new logo revenue")
 
 
 def revenue_wording_errors(text: str, master_resume: str) -> list[str]:
@@ -108,7 +108,12 @@ def revenue_wording_errors(text: str, master_resume: str) -> list[str]:
     plain "SaaS revenue".
     """
     errors: list[str] = []
-    low, master = (text or "").lower(), (master_resume or "").lower()
+    master = (master_resume or "").lower()
+    # Only the candidate's own claims count; describing the role in the
+    # posting's words ("your team owns new ARR") is not a claim.
+    claims = " ".join(s for s in re.split(r"(?<=[.!?])\s+|\n", text or "")
+                      if re.search(r"\bI\b|\bmy\b|\$\d", s) or not re.search(r"\byou(r)?\b", s, re.IGNORECASE))
+    low = claims.lower()
     for term in _REVENUE_TERMS:
         pat = r"\b" + re.escape(term) + r"\b"
         if re.search(pat, low) and not re.search(pat, master):
@@ -182,6 +187,10 @@ def qualifications_prompt_block(profile: dict) -> str:
             f"states one. If it does, never exceed {raw_years}, never round up, never write "
             "\"over\"/\"more than\" it."
         )
+    lines.append(
+        "- Revenue: describe money results in the resume's own words (for example keep "
+        "\"closed-won revenue\" exactly); never call it new revenue, ARR or bookings."
+    )
     lines.append(
         "- Education: only the degrees and schools written in the candidate's resume. "
         "Never add, upgrade or imply a degree that is not there."
