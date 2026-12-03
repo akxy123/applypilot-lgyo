@@ -893,7 +893,7 @@ def doctor() -> None:
 
     # --- Render ---
     console.print()
-    console.print("[bold]ApplyPilot Doctor[/bold]\n")
+    console.print(f"[bold]ApplyPilot Doctor[/bold]  (version {__version__})\n")
     col_w = max(len(r[0]) for r in results) + 2
     for check, status, note in results:
         console.print(f"  {check}{' ' * (col_w - len(check))}{status}  [dim]{note}[/dim]")
