@@ -431,6 +431,10 @@ def _worker_loop_body(
                         if _stop_event.is_set():
                             break
 
+                        if _park_if_unanswered(job, screening_qs, answer_event, dry_run):
+                            add_event(f"[W{worker_id}] Questions unanswered: moved to the manual list")
+                            break
+
                         # Relaunch agent on same Chrome (form still open)
                         add_event(f"[W{worker_id}] Relaunching with Q&A answers...")
                         update_state(worker_id, status="applying",
@@ -617,6 +621,32 @@ def _prompt_user_for_qa(console: Console, worker_id: int,
     return answers
 
 
+def _collect_answers(console: Console, worker_id: int, questions: list[dict],
+                     answer_event: threading.Event) -> None:
+    """Ask the user, keep what they typed, and flag the event if anything is blank."""
+    answers = _prompt_user_for_qa(console, worker_id, questions)
+    from applypilot.database import store_qa
+    for q_dict, ans in zip(questions, answers):
+        if ans:
+            store_qa(q_dict["question"], ans, source="human", field_type=q_dict.get("field_type"))
+    answer_event.unanswered = len(answers) < len(questions) or not all(answers)
+    answer_event.set()  # unblock the worker
+
+
+def _park_if_unanswered(job: dict, questions: list[dict], answer_event: threading.Event,
+                        dry_run: bool) -> bool:
+    """With a blank answer (nobody at the keyboard) the job goes to the manual list.
+
+    Relaunching would only make the agent ask again, or answer for the user.
+    """
+    if not getattr(answer_event, "unanswered", False):
+        return False
+    from applypilot.apply.hitl import _park_unanswered
+    asked = " | ".join(q.get("question", "") for q in questions)
+    _park_unanswered(job["url"], f"screening questions: {asked}"[:300], dry_run)
+    return True
+
+
 # ---------------------------------------------------------------------------
 # Main entry point (called from cli.py)
 # ---------------------------------------------------------------------------
@@ -796,14 +826,7 @@ def main(limit: int = 1, target_url: str | None = None,
                         time.sleep(0.6)  # let refresh thread finish current cycle
                         live.stop()
 
-                        answers = _prompt_user_for_qa(console, wid, questions)
-                        # Store answers in Q&A knowledge base
-                        from applypilot.database import store_qa
-                        for q_dict, ans in zip(questions, answers):
-                            if ans:
-                                store_qa(q_dict["question"], ans, source="human",
-                                         field_type=q_dict.get("field_type"))
-                        answer_event.set()  # unblock the worker
+                        _collect_answers(console, wid, questions, answer_event)
 
                         live.start()
                         _dashboard_running = True
