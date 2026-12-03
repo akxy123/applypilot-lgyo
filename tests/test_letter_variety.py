@@ -44,3 +44,10 @@ def test_the_stock_close_is_rejected_and_not_asked_for():
     config.APP_DIR.mkdir(parents=True, exist_ok=True)
     text = cl._build_cover_letter_prompt(PROFILE)
     assert "NEVER \"I can break down" in text and "Start with the work" not in text
+
+
+def test_an_initial_does_not_end_the_sentence():
+    opening = "At J. Sample Studio Inc. Design, I rebuilt the booking flow."
+    assert cl.first_sentence(letter(opening)) == opening
+    other = letter("At J. Placeholder Labs, I ran the support desk.")
+    assert cl.repeated_opening(other, [opening]) is None
