@@ -946,6 +946,9 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     stats: dict[str, int] = {"approved": 0, "failed_validation": 0, "failed_judge": 0,
                              "manual_review": 0, "error": 0}
 
+    from applypilot.claude_code import UsageLimitReached
+    limit_hit: UsageLimitReached | None = None
+
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {pool.submit(_tailor_one_job, job, resume_text, profile, doc_format): job for job in jobs}
@@ -954,6 +957,9 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
                 completed += 1
                 try:
                     result = future.result()
+                except UsageLimitReached as e:
+                    limit_hit = e  # not this job's fault: leave it untouched and queued
+                    continue
                 except Exception as e:
                     result = {
                         "url": job["url"], "title": job["title"], "site": job["site"],
@@ -976,6 +982,9 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
             completed += 1
             try:
                 result = _tailor_one_job(job, resume_text, profile, doc_format)
+            except UsageLimitReached as e:
+                limit_hit = e  # stop: the remaining jobs stay queued
+                break
             except Exception as e:
                 result = {
                     "url": job["url"], "title": job.get("title") or "", "site": job["site"],
@@ -1013,6 +1022,10 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
         write_with_retry(conn, _flush_tailor_results, conn, results, now)
     except Exception as flush_err:
         log.exception("DB flush failed for tailor batch: %s", flush_err)
+    if limit_hit is not None:
+        # Finished jobs are saved; the stage (and the pipeline run) stops here.
+        log.error("Tailoring stopped: %s", limit_hit)
+        raise limit_hit
 
     elapsed = time.time() - t0
     log.info(

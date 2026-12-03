@@ -463,6 +463,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     results: list[dict] = []
     error_count = 0
 
+    from applypilot.claude_code import UsageLimitReached
+    limit_hit: UsageLimitReached | None = None
+
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {pool.submit(_cover_one_job, job, resume_text, profile, doc_format): job for job in jobs}
@@ -471,6 +474,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
                 completed += 1
                 try:
                     result = future.result()
+                except UsageLimitReached as e:
+                    limit_hit = e  # not this job's fault: leave it untouched and queued
+                    continue
                 except Exception as e:
                     result = {
                         "url": job["url"], "title": job.get("title") or "", "site": job["site"],
@@ -495,6 +501,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
                 status = "OK" if result.get("path") else "REJ"
                 log.info("%d/%d [%s] | %.1f jobs/min | %s", completed, len(jobs), status, rate * 60,
                          (result.get("title") or "")[:40])
+            except UsageLimitReached as e:
+                limit_hit = e  # stop: the remaining jobs stay queued
+                break
             except Exception as e:
                 result = {
                     "url": job["url"], "title": job.get("title") or "", "site": job["site"],
@@ -524,6 +533,10 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
         write_with_retry(conn, _flush_cover_results, conn, results, now)
     except Exception as flush_err:
         log.exception("DB flush failed for cover letter batch: %s", flush_err)
+    if limit_hit is not None:
+        # Finished letters are saved; the stage (and the pipeline run) stops here.
+        log.error("Cover letters stopped: %s", limit_hit)
+        raise limit_hit
 
     elapsed = time.time() - t0
     rejected = sum(
