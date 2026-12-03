@@ -39,6 +39,9 @@ apply:
   # Minutes a paused application waits for you before it moves to the
   # manual list and the queue goes on. 0 = wait forever.
   pause_minutes: 15
+  # When an application pauses for you, the next job starts in a new browser
+  # window. This is how many paused windows may be open at once; 0 = just wait.
+  max_waiting_browsers: 3
   # false: forms get your real demographic answers from profile.json
   #        (eeo_voluntary), never "I don't wish to answer". A blank one is
   #        left empty, or asked of you if the form requires it.

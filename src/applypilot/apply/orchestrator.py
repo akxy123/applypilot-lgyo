@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console
 from rich.live import Live
 
-from applypilot import config
+from applypilot import config, settings
 from applypilot.apply.chrome import (
     BASE_CDP_PORT,
     _AdoptedChromeProcess,
@@ -83,6 +83,47 @@ logger = logging.getLogger(__name__)
 # Default polling interval when the queue is empty. Mutated by ``main`` via
 # ``global POLL_INTERVAL = poll_interval``; read by ``_worker_loop_body``.
 POLL_INTERVAL = config.DEFAULTS["poll_interval"]
+
+
+class _Lanes:
+    """Worker slots (one browser each). A paused worker asks for another one."""
+
+    def __init__(self, workers: int, extra: int) -> None:
+        self._lock = threading.Lock()
+        self._busy = set(range(workers))
+        self._size = workers + extra
+        self.pending: queue.Queue = queue.Queue()
+
+    def request(self, limit: int) -> int | None:
+        """Reserve a free slot for a worker with this limit (0 = continuous)."""
+        with self._lock:
+            free = next((i for i in range(self._size) if i not in self._busy), None)
+            if free is not None:
+                self._busy.add(free)
+                self.pending.put((free, limit))
+            return free
+
+    def release(self, worker_id: int) -> None:
+        with self._lock:
+            self._busy.discard(worker_id)
+
+
+# Set by ``main`` while a run is going.
+_lanes: _Lanes | None = None
+
+
+def _hand_over(limit: int, jobs_done: int, continuous: bool, target_url: str | None) -> int | None:
+    """Give the jobs after the paused one to a new worker.
+
+    Returns its slot, or None when there is nothing left to give or no slot.
+    The total number of jobs attempted stays within the original limit.
+    """
+    if _lanes is None or target_url:
+        return None
+    rest = 0 if continuous else limit - jobs_done - 1
+    if not continuous and rest <= 0:
+        return None
+    return _lanes.request(rest)
 
 
 def _probe_for_reconnect(worker_id: int, port: int) -> tuple[int | None, str | None]:
@@ -213,6 +254,15 @@ def _worker_loop_body(
     # browser and resume the interrupted job rather than starting fresh.
     _reconnect_pid, _reconnect_url = _probe_for_reconnect(worker_id, port)
     # ─────────────────────────────────────────────────────────────────────────
+
+    def keep_queue_moving() -> None:
+        """Called when this worker starts waiting for the user."""
+        nonlocal limit, continuous
+        slot = _hand_over(limit, jobs_done, continuous, target_url)
+        if slot is not None:
+            # This worker now only finishes the paused job.
+            limit, continuous = jobs_done + 1, False
+            add_event(f"[W{worker_id}] Waiting for you; the queue goes on in W{slot}")
 
     while not _stop_event.is_set():
         if not continuous and jobs_done >= limit:
@@ -457,7 +507,7 @@ def _worker_loop_body(
                         navigate_url=nh_url, duration_ms=duration_ms,
                         headless=headless, ats_slug=ats_slug,
                         total_workers=total_workers, model=model, dry_run=dry_run,
-                        no_hitl=no_hitl, chrome_proc=chrome_proc,
+                        no_hitl=no_hitl, chrome_proc=chrome_proc, on_pause=keep_queue_moving,
                         add_event=add_event, update_state=update_state,
                         stop_event=_stop_event,
                     )
@@ -494,7 +544,7 @@ def _worker_loop_body(
                             navigate_url=nh_url, duration_ms=duration_ms,
                             headless=headless, ats_slug=ats_slug,
                             total_workers=total_workers, model=model, dry_run=dry_run,
-                            no_hitl=no_hitl, chrome_proc=chrome_proc,
+                            no_hitl=no_hitl, chrome_proc=chrome_proc, on_pause=keep_queue_moving,
                             add_event=add_event, update_state=update_state,
                             stop_event=_stop_event,
                         )
@@ -516,7 +566,7 @@ def _worker_loop_body(
                             navigate_url=nh_url, duration_ms=duration_ms,
                             headless=headless, ats_slug=ats_slug,
                             total_workers=total_workers, model=model, dry_run=dry_run,
-                            no_hitl=no_hitl, chrome_proc=chrome_proc,
+                            no_hitl=no_hitl, chrome_proc=chrome_proc, on_pause=keep_queue_moving,
                             add_event=add_event, update_state=update_state,
                             stop_event=_stop_event,
                         )
@@ -737,6 +787,9 @@ def main(limit: int = 1, target_url: str | None = None,
 
     limits = plan_workers(limit, workers, target_url, continuous)
     workers = len(limits)
+    global _lanes
+    extra = 0 if no_hitl or target_url else max(0, int(settings.get("apply.max_waiting_browsers", 3)))
+    _lanes = _Lanes(workers, extra) if extra else None
     mode_label = f"{sum(limits)} jobs" if all(limits) else "continuous"
 
     # Initialize dashboard for all workers
@@ -795,13 +848,13 @@ def main(limit: int = 1, target_url: str | None = None,
             # Restores the previous GNOME focus-new-windows setting when done.
             _prev_focus_mode = prevent_focus_stealing() if (no_focus and not headless) else None
 
-            with ThreadPoolExecutor(max_workers=workers,
+            with ThreadPoolExecutor(max_workers=workers + extra,
                                     thread_name_prefix="apply-worker") as executor:
-                futures = {
-                    executor.submit(
+                def _start(slot: int, slot_limit: int):
+                    return executor.submit(
                         worker_loop,
-                        worker_id=i,
-                        limit=limits[i],
+                        worker_id=slot,
+                        limit=slot_limit,
                         target_url=target_url,
                         min_score=min_score,
                         max_score=max_score,
@@ -812,13 +865,24 @@ def main(limit: int = 1, target_url: str | None = None,
                         fresh_sessions=fresh_sessions,
                         total_workers=workers,
                         no_hitl=no_hitl,
-                    ): i
-                    for i in range(workers)
-                }
+                    )
+
+                futures = {_start(i, limits[i]): i for i in range(workers)}
+                finished: set = set()
 
                 # --- Main thread event loop: Q&A input + all-blocked detection ---
                 _all_blocked_prompted = False
-                while not all(f.done() for f in futures):
+                while (not all(f.done() for f in futures)
+                       or (_lanes is not None and not _lanes.pending.empty())):
+                    if _lanes is not None:
+                        for f in [f for f in futures if f.done() and f not in finished]:
+                            finished.add(f)
+                            _lanes.release(futures[f])
+                        while not _lanes.pending.empty():
+                            slot, slot_limit = _lanes.pending.get()
+                            init_worker(slot)
+                            futures[_start(slot, slot_limit)] = slot
+
                     # Check Q&A queue for screening questions from workers
                     try:
                         wid, questions, answer_event = _qa_queue.get(timeout=0.5)
@@ -872,6 +936,7 @@ def main(limit: int = 1, target_url: str | None = None,
         pass
     finally:
         _stop_event.set()
+        _lanes = None
         stop_health_checks()
         kill_all_chrome()
         restore_focus_mode(_prev_focus_mode)

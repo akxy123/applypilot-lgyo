@@ -568,6 +568,7 @@ def _run_hitl(
     add_event=None,
     update_state=None,
     stop_event=None,
+    on_pause=None,
 ) -> tuple[str, int, list[dict]] | None:
     """Block on a needs_human pause; return the post-resume run_job result.
 
@@ -624,6 +625,8 @@ def _run_hitl(
 
     # 6. Desktop notify + 7. worker state.
     notify_human_needed(job, reason, navigate_url)
+    if on_pause:
+        on_pause()  # the rest of the queue need not wait for this one
     if add_event:
         add_event(f"[W{worker_id}] WAITING for human: {reason[:20]}")
     if update_state:
