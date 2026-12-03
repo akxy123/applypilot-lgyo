@@ -16,7 +16,8 @@ DATA = {"title": "Account Engineer", "summary": "S.", "skills": {"Sales": "Prosp
     ("Field Sales Rep (Weekends Optional) \u2013 $1K Sign-On",
      "Field Sales Rep"),
     ("Account Executive - Acme Analytics", "Account Executive"),
-    ("Sr. Account Executive, SMB!!", "Sr Account Executive SMB"),
+    ("Sr. Account Executive, SMB!!", "Sr Account Executive"),
+    ("Mid-Market Account Executive, Widgets and Gadgets - West", "Mid-Market Account Executive"),
     ("R&D Sales/Marketing Lead", "R&D Sales/Marketing Lead"),
 ])
 def test_clean_posting_title(raw, clean):
@@ -55,3 +56,13 @@ def test_literal_escaped_emoji_removed():
     """Some scrapers store emoji as escape text; it must not reach the header."""
     assert clean_posting_title(r"Globex Growth Lead! 🌟") == "Globex Growth Lead"
     assert clean_posting_title(r"Closer \U0001F680 | Remote") == "Closer"
+
+
+def test_phone_is_formatted_in_the_header():
+    from applypilot.scoring.tailor import format_phone
+    for raw in ("5550100100", "(555) 010-0100", "+1 555 010 0100", "555.010.0100"):
+        assert format_phone(raw) == "555-010-0100", raw
+    assert format_phone("+44 20 7946 0958") == "+44 20 7946 0958"
+    profile = {"personal": {"full_name": "Jordan Sample", "phone": "5550100100"}}
+    text = assemble_resume_text(DATA, profile, {"url": "u", "title": "Account Executive"})
+    assert "555-010-0100" in text.splitlines()[2]

@@ -222,6 +222,16 @@ def extract_json(raw: str) -> dict:
 
 # ── Resume Assembly (profile-driven header) ──────────────────────────────
 
+def format_phone(phone: str) -> str:
+    """A ten-digit North American number as 555-010-0100; anything else unchanged."""
+    digits = re.sub(r"\D", "", str(phone or ""))
+    if len(digits) == 11 and digits.startswith("1"):
+        digits = digits[1:]
+    if len(digits) != 10 or re.search(r"[A-Za-z+]", str(phone)) and not str(phone).startswith("+1"):
+        return str(phone)
+    return f"{digits[:3]}-{digits[3:6]}-{digits[6:]}"
+
+
 def _as_text(value) -> str:
     """Render a model-supplied value as plain text, never as a Python repr.
 
@@ -306,7 +316,7 @@ def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
     if personal.get("email"):
         contact_parts.append(personal["email"])
     if personal.get("phone"):
-        contact_parts.append(personal["phone"])
+        contact_parts.append(format_phone(personal["phone"]))
     if personal.get("github_url"):
         contact_parts.append(personal["github_url"])
     if personal.get("linkedin_url"):

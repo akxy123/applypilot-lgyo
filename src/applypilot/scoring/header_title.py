@@ -18,7 +18,7 @@ _MAX_LEN = 60
 
 # A title ends at the first of these: "Account Executive | Remote",
 # "Sales Rep (Weekends)", "Account Executive - West", "AE: SMB".
-_SEPARATORS = re.compile(r"\s[|\-–—:•·]\s|[(\[{]|\s[/]\s|\s{2,}")
+_SEPARATORS = re.compile(r",|\s[|\-–—:•·]\s|[(\[{]|\s[/]\s|\s{2,}")
 # Characters kept inside a title: letters, digits, spaces, and joiners that
 # are part of real titles ("Full-Cycle", "Sales/Marketing", "R&D", "C++").
 _KEEP = re.compile(r"[^\w\s&/+'-]", re.UNICODE)
