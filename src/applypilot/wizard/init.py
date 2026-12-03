@@ -155,13 +155,8 @@ def _setup_profile() -> dict:
         "real_metrics": [s.strip() for s in metrics.split(",") if s.strip()],
     }
 
-    # -- EEO Voluntary (defaults) --
-    profile["eeo_voluntary"] = {
-        "gender": "Decline to self-identify",
-        "race_ethnicity": "Decline to self-identify",
-        "veteran_status": "Decline to self-identify",
-        "disability_status": "Decline to self-identify",
-    }
+    # -- EEO Voluntary --
+    profile["eeo_voluntary"] = _ask_demographics()
 
     # -- Availability --
     profile["availability"] = {
@@ -172,6 +167,23 @@ def _setup_profile() -> dict:
     PROFILE_PATH.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
     console.print(f"\n[green]Profile saved to {PROFILE_PATH}[/green]")
     return profile
+
+
+def _ask_demographics() -> dict:
+    """The user's own answers to the demographic questions on application forms."""
+    console.print("\n[bold cyan]Demographic questions[/bold cyan]")
+    console.print("[dim]Forms ask these. Type your true answer, which is what gets sent. "
+                  "Press Enter to leave one blank.[/dim]")
+    return {
+        key: Prompt.ask(question, default="").strip()
+        for key, question in (
+            ("gender", "Gender"),
+            ("race_ethnicity", "Race/ethnicity"),
+            ("hispanic_latino", "Hispanic or Latino? (Yes/No)"),
+            ("veteran_status", "Veteran status (e.g. I am not a protected veteran)"),
+            ("disability_status", "Disability status (e.g. No, I do not have a disability)"),
+        )
+    }
 
 
 # ---------------------------------------------------------------------------

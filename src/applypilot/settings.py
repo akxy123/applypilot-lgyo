@@ -62,6 +62,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         # Minutes a paused application waits for you (captcha, login...) before
         # it is moved to the manual list and the queue goes on. 0 = wait forever.
         "pause_minutes": 15,
+        # False: application forms get the real demographic answers from
+        # profile.json, never "decline to answer". True: declining is allowed.
+        "decline_demographics": False,
         "resume_upload": "generated",
         "resume_file": "",
     },

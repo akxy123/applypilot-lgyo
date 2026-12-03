@@ -34,6 +34,7 @@ Sign in with your Claude account if asked, then type `/setup` and follow along. 
 - Your resume (as plain text), contact details, work authorization and pay expectations
 - The job titles and locations you want
 - Your real skills. Resumes may only list skills from this list.
+- The demographic questions forms ask (gender, race/ethnicity, veteran and disability status). Your true answers are sent; ApplyPilot does not pick "I don't wish to answer" for you (`apply: decline_demographics: true` in `settings.yaml` allows it). A blank one is left empty, or asked of you if a form requires it.
 - Your salary floor, kinds of postings to skip, and the lowest score worth applying to (7 out of 10 to start)
 - **Designers:** your portfolio URL, its password if it has one, and a few real case studies (title, one-line summary, link). Each cover letter cites one of them.
 

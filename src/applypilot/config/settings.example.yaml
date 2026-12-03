@@ -39,6 +39,11 @@ apply:
   # Minutes a paused application waits for you before it moves to the
   # manual list and the queue goes on. 0 = wait forever.
   pause_minutes: 15
+  # false: forms get your real demographic answers from profile.json
+  #        (eeo_voluntary), never "I don't wish to answer". A blank one is
+  #        left empty, or asked of you if the form requires it.
+  # true:  declining is allowed, and is used for anything you left blank.
+  decline_demographics: false
   # generated: upload the tailored resume for each posting (default).
   # file:      upload your own resume file for every application instead;
   #            resume_file defaults to ~/.applypilot/resume.pdf.

@@ -7,14 +7,70 @@ personal data is loaded from the user's profile -- nothing is hardcoded.
 
 import logging
 import os
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
 
-from applypilot import config
+from applypilot import config, settings
 from applypilot.database import get_all_qa
 
 logger = logging.getLogger(__name__)
+
+_DECLINE = re.compile(
+    r"declin|prefer not|choose not|not to (answer|say|disclose|self)"
+    r"|(do not|don.?t) (wish|want) to (answer|say|disclose|identify|self)",
+    re.IGNORECASE,
+)
+
+
+def _is_decline_answer(text: str) -> bool:
+    """A short "I'd rather not say" choice, as forms word it."""
+    return len(text or "") <= 80 and bool(_DECLINE.search(text or ""))
+
+
+def _decline_allowed() -> bool:
+    return bool(settings.get("apply.decline_demographics", False))
+
+
+def _eeo_lines(eeo: dict) -> list[str]:
+    """Demographic answers exactly as the user gave them; nothing is made up."""
+    allowed = _decline_allowed()
+    lines = []
+    for label, key, always in (
+        ("Gender", "gender", True),
+        ("Sexual Orientation", "sexual_orientation", True),
+        ("Transgender", "transgender", True),
+        ("Date of Birth", "date_of_birth", False),
+        ("Race/Ethnicity", "race_ethnicity", True),
+        ("Hispanic or Latino", "hispanic_latino", False),
+        ("Veteran", "veteran_status", True),
+        ("Disability", "disability_status", True),
+    ):
+        value = str(eeo.get(key) or "").strip()
+        if not allowed and _is_decline_answer(value):
+            value = ""
+        if not value:
+            if not always:
+                continue
+            value = "Decline to self-identify" if allowed else "no answer on file"
+        pressed = eeo.get("disability_if_pressed", "")
+        if key == "disability_status" and pressed:
+            value = f"{value} (if required to answer: {pressed})"
+        lines.append(f"{label}: {value}")
+    return lines
+
+
+def _eeo_rule() -> str:
+    base = "EEO/demographics -> Use the values from APPLICANT PROFILE above (gender, race, veteran, disability). "
+    if _decline_allowed():
+        return base + "These are the candidate's actual preferences for disclosure."
+    return base + (
+        'These are true answers: pick the matching option. NEVER choose "I don\'t wish to answer", '
+        '"Decline to self-identify", "Prefer not to say" or any similar option. Where the profile says '
+        '"no answer on file", leave the question blank if it is optional; if it is required, treat it as '
+        "a screening question you cannot answer. Never guess a demographic answer from a name or anything else."
+    )
 
 
 def _build_profile_summary(profile: dict) -> str:
@@ -130,23 +186,7 @@ def _build_profile_summary(profile: dict) -> str:
     ])
 
     # EEO
-    lines.append(f"Gender: {eeo.get('gender', 'Decline to self-identify')}")
-    lines.append(f"Sexual Orientation: {eeo.get('sexual_orientation', 'I do not wish to answer')}")
-    lines.append(f"Transgender: {eeo.get('transgender', 'I do not wish to answer')}")
-    dob = eeo.get('date_of_birth', '')
-    if dob:
-        lines.append(f"Date of Birth: {dob}")
-    lines.append(f"Race/Ethnicity: {eeo.get('race_ethnicity', 'Decline to self-identify')}")
-    hispanic = eeo.get('hispanic_latino', '')
-    if hispanic:
-        lines.append(f"Hispanic or Latino: {hispanic}")
-    lines.append(f"Veteran: {eeo.get('veteran_status', 'I am not a protected veteran')}")
-    disability = eeo.get('disability_status', 'No, I do not have a disability')
-    disability_pressed = eeo.get('disability_if_pressed', '')
-    if disability_pressed:
-        lines.append(f"Disability: {disability} (if required to answer: {disability_pressed})")
-    else:
-        lines.append(f"Disability: {disability}")
+    lines.extend(_eeo_lines(eeo))
 
     return "\n".join(lines)
 
@@ -244,7 +284,7 @@ Skills and tools -> be confident about TECHNICAL skills. This candidate is a {ta
 
 Open-ended questions ("Why do you want this role?", "Tell us about yourself", "What interests you?") -> Write 2-3 sentences. Be specific to THIS job. Reference something from the job description. Connect it to a real achievement from the resume. No generic fluff. No "I am passionate about..." -- sound like a real person.
 
-EEO/demographics -> Use the values from APPLICANT PROFILE above (gender, race, veteran, disability). These are the candidate's actual preferences for disclosure."""
+{_eeo_rule()}"""
 
 
 def _build_hard_rules(profile: dict) -> str:
@@ -511,6 +551,9 @@ def _build_qa_section(doc_format: str | None = None) -> str:
     so the agent doesn't get redirected to a filename that no longer exists.
     """
     all_qa = get_all_qa(doc_format=doc_format)
+    if not _decline_allowed():
+        # Answers remembered from earlier forms must not bring declining back.
+        all_qa = [qa for qa in all_qa if not _is_decline_answer(qa["answer_text"])]
     if not all_qa:
         return ""
 
