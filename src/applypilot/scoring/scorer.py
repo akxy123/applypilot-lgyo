@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
 from applypilot.config import RESUME_PATH, load_profile, load_search_config
-from applypilot.database import get_connection, get_jobs_by_stage, write_with_retry
+from applypilot.database import SCORER_VERSION, get_connection, get_jobs_by_stage, write_with_retry
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -424,11 +424,11 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
             eligibility = r.get("eligibility") or "eligible"
             conn.execute(
                 "UPDATE jobs SET fit_score = ?, score_reasoning = ?, scored_at = ?, "
-                "eligibility = ?, "
+                "eligibility = ?, scorer_version = ?, "
                 "score_error = NULL, score_attempts = 0, score_next_retry_at = NULL "
                 "WHERE url = ?",
                 (r["score"], f"{r['keywords']}\n{r['reasoning']}", now, eligibility,
-                 r["url"]),
+                 SCORER_VERSION, r["url"]),
             )
             # Eligibility-driven state transition. Non-US roles go straight to
             # `archived` (terminal) so tailor/cover/apply never pick them up,

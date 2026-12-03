@@ -368,7 +368,13 @@ _ALL_COLUMNS: dict[str, str] = {
     "gen_failures": "INTEGER DEFAULT 0",
     "gen_model": "TEXT",
     "apply_model": "TEXT",
+    # Which pipeline produced the score and the package. Apply requires both
+    # to be current, so nothing from an older scorer or generator is sent.
+    "scorer_version": "INTEGER",
+    "package_version": "INTEGER",
 }
+
+SCORER_VERSION = 12
 
 
 def ensure_columns(conn: sqlite3.Connection | None = None) -> list[str]:
@@ -583,6 +589,8 @@ def apply_ready_sql(alias: str = "", max_attempts: int | None = None) -> str:
         f"AND {p}cover_letter_path IS NOT NULL AND {p}cover_letter_path != '' "
         f"AND {p}application_url IS NOT NULL AND {p}application_url != '' "
         f"AND {p}applied_at IS NULL "
+        f"AND COALESCE({p}scorer_version, 0) >= {SCORER_VERSION} "
+        f"AND COALESCE({p}package_version, 0) >= {SCORER_VERSION} "
         f"AND ({p}eligibility IS NULL OR {p}eligibility = 'eligible') "
         f"AND COALESCE({p}red_flag_action, '') NOT IN ('skip', 'manual')"
     )

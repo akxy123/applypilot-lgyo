@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 from applypilot.config import RESUME_PATH, TAILORED_DIR, load_profile
-from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
+from applypilot.database import SCORER_VERSION, get_connection, get_jobs_by_stage, transition_state, write_with_retry
 from applypilot.llm import get_client
 from applypilot.scoring.header_title import header_title
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
@@ -816,6 +816,7 @@ def _mark_tailor_result(
         # already written so state drift is recoverable via backfill.
         conn.execute(
             "UPDATE jobs SET tailored_resume_path=?, tailored_at=?, "
+            f"package_version={SCORER_VERSION}, "
             "tailor_attempts=COALESCE(tailor_attempts,0)+1 WHERE url=?",
             (path, now, url),
         )

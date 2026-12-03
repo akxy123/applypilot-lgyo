@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from applypilot import config
+from applypilot.database import SCORER_VERSION
 
 log = logging.getLogger(__name__)
 
@@ -167,6 +168,10 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
         other = path_owned_by_other_job(conn, job["url"], path)
         if other:
             reasons.append(f"files: {label} is shared with another posting ({other})")
+
+    # stale score or package: never submitted
+    if (job.get("scorer_version") or 0) < SCORER_VERSION or (job.get("package_version") or 0) < SCORER_VERSION:
+        reasons.append("stale: scored or tailored by an older pipeline; re-score and regenerate")
 
     # manual review
     if job.get("red_flag_action") == "manual":
