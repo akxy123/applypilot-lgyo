@@ -427,6 +427,14 @@ def run_scoring(limit: int = 0, rescore: bool = False, workers: int = 1,
         columns = jobs[0].keys()
         jobs = [dict(zip(columns, row)) for row in jobs]
 
+    # Deterministic red-flag rules run before any model call: skipped
+    # postings are archived here and never reach the scorer.
+    from applypilot.scoring.red_flags import screen_jobs
+    jobs = screen_jobs(conn, jobs)
+    if not jobs:
+        log.info("All candidate jobs were removed by the red-flag filter.")
+        return {"scored": 0, "errors": 0, "elapsed": 0.0, "distribution": []}
+
     log.info("Scoring %d jobs (workers=%d)...", len(jobs), workers)
     t0 = time.time()
     completed = 0

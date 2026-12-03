@@ -1,0 +1,118 @@
+# Red-flag rules, applied to every posting BEFORE any model call.
+# Copy to ~/.applypilot/red_flags.yaml to change them. Your file is merged
+# over these defaults rule by rule, so you only list what you change, e.g.
+#
+#   skip:
+#     contract: {enabled: false}        # allow contract roles
+#     pay_floor: {annual_minimum: 55000}
+#
+# Patterns are case-insensitive regular expressions matched against the
+# posting's title and description. Every posting that trips a rule is logged
+# with the rule name and stored in the database (red_flag_rule).
+
+# ── skip: dropped before scoring; never tailored or applied to ─────────────
+skip:
+  commission_only:
+    enabled: true
+    patterns:
+      - '100\s*%\s*commission'
+      - 'commission[- ]only'
+      - 'straight commission'
+      - 'no base( salary| pay)?\b'
+      - 'no base or draw'
+      - 'without (a )?base (salary|pay)'
+  performance_pay_without_base:
+    # Fires only when the posting states no base salary / pay range.
+    enabled: true
+    patterns:
+      - 'performance[- ]based (pay|compensation|income)'
+      - 'uncapped commission'
+      - 'unlimited (earning|income) potential'
+      - 'paid (per|on) (sale|deal|close)'
+    unless:
+      - 'base (salary|pay|wage|compensation)'
+      - '\bsalary\b[^.\n]{0,40}\$\s?\d'
+      - '\$\s?\d[\d,.]*\s*k?\s*(-|–|to)\s*\$\s?\d[\d,.]*\s*k?\s*(per year|/yr|a year|annually|per hour|/hr|an hour|hourly)'
+      - '\bhourly (rate|pay|wage)\b'
+  contract:
+    # Independent contractor / 1099 / contract roles. Set enabled: false to allow them.
+    enabled: true
+    patterns:
+      - 'independent contractor'
+      - '\b1099\b'
+      - '\bcontract (role|position|basis|opportunity|assignment|job)\b'
+      - '\bcontract[- ]to[- ]hire\b'
+    title_patterns:
+      - '\bcontract(or)?\b'
+  applicant_fees:
+    enabled: true
+    patterns:
+      - 'starter kit'
+      - '(registration|training|onboarding|enrollment|licensing) fee'
+      - '(purchase|buy) (your own |a |the )?(equipment|kit|inventory|starter|license|leads)'
+      - 'investment (is )?required'
+      - '(pay|cover) (a|the|your own) (fee|cost of)'
+  unpaid_work:
+    enabled: true
+    patterns:
+      - 'unpaid (design |take[- ]home |trial |test )?(test|assignment|trial|project|exercise)'
+      - '\bspec work\b'
+      - '\bon spec\b'
+  equity_or_volunteer:
+    enabled: true
+    patterns:
+      - 'equity[- ]only'
+      - 'compensation (is|will be) (in )?equity'
+      - '\bvolunteer (role|position|opportunity|basis)\b'
+      - '\bunpaid (role|position|internship|opportunity)\b'
+      - '\bno salary\b'
+  pay_floor:
+    # Skip postings whose highest stated pay is below this annual amount
+    # (hourly pay is annualized at 2,080 hours). 0 turns the rule off.
+    # Postings that state no pay are not skipped by this rule.
+    enabled: true
+    annual_minimum: 0
+  excluded_titles:
+    # Uses exclude_titles from searches.yaml, plus any extra titles here.
+    enabled: true
+    extra: []
+  duplicates:
+    # Same company and a similar title (or the same description) as a posting
+    # already in the database: keep the first one seen, skip the rest.
+    enabled: true
+    title_similarity: 0.85
+
+# ── manual: scored and tailored, but never auto-applied ────────────────────
+manual:
+  no_company:
+    enabled: true
+  apply_by_email_or_form:
+    enabled: true
+    patterns:
+      - 'forms\.gle/'
+      - 'docs\.google\.com/forms'
+      - '(send|email|e-mail) (us )?(your|a) (resume|cv|portfolio)'
+      - 'apply (by|via) e-?mail'
+      - '\bmailto:'
+  asks_questions_or_note:
+    enabled: true
+    patterns:
+      - '(answer|respond to) the following (questions|prompts)'
+      - 'please (answer|include answers to)'
+      - 'include a (short |brief )?(note|message|paragraph)'
+      - 'in your (cover )?(note|message|email|application),? (tell|share|describe|explain|let us know)'
+      - '\bscreening questions\b'
+      - 'subject line'
+  seniority_above_candidate:
+    enabled: true
+    title_patterns:
+      - '\b(director|vice president|vp|head of|chief|principal)\b'
+    # Also manual when the posting requires at least this many years more
+    # experience than profile.json states.
+    years_margin: 3
+
+# ── ranking of what passes ─────────────────────────────────────────────────
+ranking:
+  # Postings on an employer ATS (Workday, Greenhouse, Lever, Ashby) go ahead
+  # of open job-board postings in every queue.
+  ats_first: true

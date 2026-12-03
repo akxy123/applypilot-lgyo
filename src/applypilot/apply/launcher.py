@@ -1570,6 +1570,10 @@ def acquire_job(target_url: str | None = None,
             # eligible to fire after the first applies. Skip any candidate
             # whose application_url matches another row that's already in
             # flight (applied, in_progress, or needs_human).
+            # Of what passes the red-flag filter, employer-ATS postings go first.
+            from applypilot.scoring.red_flags import ats_rank_sql, load_rules
+            ats_order = (ats_rank_sql("j") + ", "
+                         if (load_rules().get("ranking") or {}).get("ats_first", True) else "")
             candidates = conn.execute(f"""
                 SELECT j.url, j.title, j.site, j.application_url,
                        j.tailored_resume_path, j.fit_score, j.location,
@@ -1583,6 +1587,7 @@ def acquire_job(target_url: str | None = None,
                   AND j.application_url IS NOT NULL
                   AND j.application_url != ''
                   AND (j.eligibility IS NULL OR j.eligibility = 'eligible')
+                  AND COALESCE(j.red_flag_action, '') NOT IN ('skip', 'manual')
                   {max_score_filter}
                   AND {site_filter}
                   AND {url_filter}
@@ -1596,7 +1601,7 @@ def acquire_job(target_url: str | None = None,
                         AND j2.url != j.url
                         AND j2.apply_status IN ('applied', 'in_progress', 'needs_human')
                   )
-                ORDER BY j.fit_score DESC, j.discovered_at DESC, j.url
+                ORDER BY {ats_order}j.fit_score DESC, j.discovered_at DESC, j.url
                 LIMIT 100
             """, (config.DEFAULTS["max_apply_attempts"], min_score, *max_score_params,
                   *blocked_sites, *blocked_patterns,

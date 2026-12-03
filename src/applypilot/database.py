@@ -354,6 +354,11 @@ _ALL_COLUMNS: dict[str, str] = {
     "enrich_next_retry_at": "TEXT",
     "score_attempts": "INTEGER DEFAULT 0",
     "score_next_retry_at": "TEXT",
+    # Red-flag filter (scoring/red_flags.py): 'skip' | 'manual' | NULL
+    "red_flag_action": "TEXT",
+    "red_flag_rule": "TEXT",
+    "red_flag_detail": "TEXT",
+    "red_flag_checked_at": "TEXT",
 }
 
 
@@ -1549,7 +1554,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         ),
         "enriched": "full_description IS NOT NULL",
         "pending_score": (
-            "full_description IS NOT NULL AND ("
+            "full_description IS NOT NULL AND COALESCE(red_flag_action, '') != 'skip' AND ("
             "  (fit_score IS NULL AND score_error IS NULL) "
             "  OR (score_error IS NOT NULL AND score_attempts < 5 "
             "      AND (score_next_retry_at IS NULL OR score_next_retry_at <= datetime('now')))"
@@ -1564,20 +1569,23 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         "pending_tailor": (
             "fit_score >= ? AND full_description IS NOT NULL "
             "AND tailored_resume_path IS NULL AND COALESCE(tailor_attempts, 0) < 5 "
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
+            "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            "AND COALESCE(red_flag_action, '') != 'skip'"
         ),
         "pending_cover": (
             "fit_score >= ? AND tailored_resume_path IS NOT NULL "
             "AND full_description IS NOT NULL "
             "AND (cover_letter_path IS NULL OR cover_letter_path = '') "
             "AND COALESCE(cover_attempts, 0) < 5 "   # keep in sync with cover_letter.MAX_ATTEMPTS
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
+            "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            "AND COALESCE(red_flag_action, '') != 'skip'"
         ),
         "tailored": "tailored_resume_path IS NOT NULL",
         "pending_apply": (
             "tailored_resume_path IS NOT NULL AND applied_at IS NULL "
             "AND application_url IS NOT NULL "
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
+            "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            "AND COALESCE(red_flag_action, '') NOT IN ('skip', 'manual')"
         ),
         "applied": "applied_at IS NOT NULL",
     }
@@ -1598,6 +1606,13 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         where += " AND discovered_at > datetime('now', ?)"
         params.append(f"-{max_age_days} days")
 
+    # Of what passes the red-flag filter, employer-ATS postings go first.
+    ats_order = ""
+    if stage.startswith("pending_") and stage != "pending_detail":
+        from applypilot.scoring.red_flags import ats_rank_sql, load_rules
+        if (load_rules().get("ranking") or {}).get("ats_first", True):
+            ats_order = ats_rank_sql() + ", "
+
     query = f"""
         SELECT * FROM (
             SELECT *, ROW_NUMBER() OVER (
@@ -1606,7 +1621,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
             ) AS _site_rank
             FROM jobs WHERE {where}
         )
-        ORDER BY fit_score DESC NULLS LAST, _site_rank ASC, discovered_at DESC
+        ORDER BY {ats_order}fit_score DESC NULLS LAST, _site_rank ASC, discovered_at DESC
     """
     if limit > 0:
         query += " LIMIT ?"

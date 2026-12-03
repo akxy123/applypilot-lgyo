@@ -1,0 +1,328 @@
+"""Red-flag filter: deterministic rules that run before any model call.
+
+Rules come from config/red_flags.example.yaml (the defaults) merged with the
+user's ~/.applypilot/red_flags.yaml. Each posting gets at most one verdict:
+
+- ``skip``: dropped before scoring (state -> archived); never tailored or
+  applied to.
+- ``manual``: kept in the pipeline (scored, tailored) but never auto-applied.
+
+The rule that fired is logged and stored in jobs.red_flag_action /
+red_flag_rule / red_flag_detail.
+"""
+
+from __future__ import annotations
+
+import copy
+import difflib
+import hashlib
+import logging
+import re
+from datetime import UTC, datetime
+from functools import lru_cache
+
+from applypilot import config
+
+log = logging.getLogger(__name__)
+
+RED_FLAGS_FILE_NAME = "red_flags.yaml"
+SKIP = "skip"
+MANUAL = "manual"
+
+# Employer ATS hosts ranked ahead of open job boards.
+ATS_HOST_PATTERNS = (
+    r"myworkdayjobs\.com", r"\.workday\.com", r"greenhouse\.io", r"grnh\.se",
+    r"lever\.co", r"ashbyhq\.com",
+)
+_ATS_RE = re.compile("|".join(ATS_HOST_PATTERNS), re.IGNORECASE)
+
+
+# ── Rules loading ─────────────────────────────────────────────────────────
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+@lru_cache(maxsize=1)
+def default_rules() -> dict:
+    import yaml
+    path = config.CONFIG_DIR / "red_flags.example.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+def load_rules() -> dict:
+    """Default rules with the user's red_flags.yaml merged over them."""
+    import yaml
+    rules = default_rules()
+    path = config.APP_DIR / RED_FLAGS_FILE_NAME
+    if path.exists():
+        try:
+            user = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            log.error("Ignoring unreadable %s (%s); using default red-flag rules", path, exc)
+            user = {}
+        if isinstance(user, dict):
+            rules = _deep_merge(rules, user)
+    return rules
+
+
+def _excluded_titles() -> list[str]:
+    try:
+        cfg = config.load_search_config() or {}
+    except Exception:  # a broken searches.yaml must not stop filtering
+        log.warning("Could not read searches.yaml; exclude_titles not applied", exc_info=True)
+        return []
+    return [str(t) for t in (cfg.get("exclude_titles") or []) if str(t).strip()]
+
+
+# ── Text helpers ──────────────────────────────────────────────────────────
+
+def _job_text(job: dict) -> str:
+    return "\n".join(str(job.get(k) or "") for k in ("title", "salary", "full_description", "description"))
+
+
+def _first_match(patterns, text: str) -> str | None:
+    for pat in patterns or []:
+        try:
+            m = re.search(pat, text, re.IGNORECASE)
+        except re.error as exc:
+            log.warning("Bad red-flag pattern %r: %s", pat, exc)
+            continue
+        if m:
+            return m.group(0)
+    return None
+
+
+def _norm_title(title: str) -> str:
+    t = re.sub(r"[^\w\s]", " ", (title or "").lower())
+    t = re.sub(r"\b(sr|senior|jr|junior|remote|hybrid|onsite|us|usa|i{1,3}|1|2|3)\b", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _desc_fingerprint(job: dict) -> str | None:
+    desc = re.sub(r"\s+", " ", (job.get("full_description") or "").lower()).strip()
+    if len(desc) < 200:
+        return None
+    return hashlib.sha256(desc.encode("utf-8")).hexdigest()
+
+
+_MONEY = re.compile(
+    r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?"
+    r"(?:\s*(?:-|–|to)\s*\$?\s?(\d[\d,]*(?:\.\d+)?)\s*(k)?)?"
+    r"(?P<unit>[^.\n]{0,25})",
+    re.IGNORECASE,
+)
+
+
+def max_annual_pay(job: dict) -> float | None:
+    """Highest pay the posting states, annualized; None if none is stated."""
+    text = "\n".join(str(job.get(k) or "") for k in ("salary", "full_description", "description"))
+    best: float | None = None
+    for m in _MONEY.finditer(text):
+        unit = (m.group("unit") or "").lower()
+        lo = float(m.group(1).replace(",", "")) * (1000 if m.group(2) else 1)
+        hi = float(m.group(3).replace(",", "")) * (1000 if m.group(4) else 1) if m.group(3) else lo
+        amount = max(lo, hi)
+        if re.search(r"hour|/hr|\bhr\b|hourly", unit):
+            amount *= 2080
+        elif re.search(r"month|/mo\b", unit):
+            amount *= 12
+        elif not re.search(r"year|annual|/yr|\byr\b|salary|base|ote|k\b", unit) and amount < 1000:
+            continue  # "$50 gift card", "$5 per lead": not a wage
+        if amount < 10000 and not re.search(r"hour|/hr|hourly|month", unit):
+            continue  # bonuses, fees and other small amounts
+        best = amount if best is None else max(best, amount)
+    return best
+
+
+def _required_years(job: dict) -> float | None:
+    text = job.get("full_description") or ""
+    found = []
+    for m in re.finditer(r"(\d{1,2})\s*\+?\s*(?:-|–|to)?\s*(?:\d{1,2})?\s*\+?\s*years?\b[^.\n]{0,40}",
+                         text, re.IGNORECASE):
+        if re.search(r"experience|in (sales|a|an|the)|of ", m.group(0), re.IGNORECASE):
+            found.append(float(m.group(1)))
+    return min(found) if found else None
+
+
+# ── Evaluation ────────────────────────────────────────────────────────────
+
+def evaluate(job: dict, rules: dict, *, profile: dict | None = None,
+             others: list[dict] | None = None,
+             excluded_titles: list[str] | None = None) -> tuple[str, str, str] | None:
+    """Return (action, rule, detail) for the first rule that fires, else None.
+
+    ``others`` are other postings already known (for duplicate detection).
+    Skip rules are checked before manual rules.
+    """
+    from applypilot.scoring.qualifications import profile_years
+    from applypilot.scoring.tailor import display_company
+
+    text = _job_text(job)
+    title = job.get("title") or ""
+    skip = rules.get("skip") or {}
+    manual = rules.get("manual") or {}
+
+    def on(section: dict, name: str) -> dict | None:
+        rule = section.get(name) or {}
+        return rule if rule.get("enabled", True) else None
+
+    # ── skip rules ──
+    if (r := on(skip, "excluded_titles")) is not None:
+        titles = list(excluded_titles if excluded_titles is not None else _excluded_titles())
+        titles += [str(t) for t in r.get("extra") or []]
+        padded = f" {title.lower()} "
+        for t in titles:
+            if t.lower() in padded:
+                return SKIP, "excluded_titles", f"title contains {t.strip()!r}"
+
+    for name in ("commission_only", "contract", "applicant_fees", "unpaid_work", "equity_or_volunteer"):
+        r = on(skip, name)
+        if r is None:
+            continue
+        hit = _first_match(r.get("title_patterns"), title) or _first_match(r.get("patterns"), text)
+        if hit:
+            return SKIP, name, f"matched {hit.strip()!r}"
+
+    if (r := on(skip, "performance_pay_without_base")) is not None:
+        hit = _first_match(r.get("patterns"), text)
+        if hit and not _first_match(r.get("unless"), text):
+            return SKIP, "performance_pay_without_base", f"matched {hit.strip()!r}; no base pay stated"
+
+    if (r := on(skip, "pay_floor")) is not None:
+        floor = float(r.get("annual_minimum") or 0)
+        if floor > 0:
+            pay = max_annual_pay(job)
+            if pay is not None and pay < floor:
+                return SKIP, "pay_floor", f"highest stated pay ~{pay:,.0f}/yr is below {floor:,.0f}"
+
+    if (r := on(skip, "duplicates")) is not None and others:
+        dup = _find_duplicate(job, others, float(r.get("title_similarity") or 0.85), display_company)
+        if dup:
+            return SKIP, "duplicates", f"duplicate of {dup}"
+
+    # ── manual rules ──
+    if on(manual, "no_company") is not None and not display_company(job):
+        return MANUAL, "no_company", "posting does not name the employer"
+
+    for name in ("apply_by_email_or_form", "asks_questions_or_note"):
+        r = on(manual, name)
+        if r is None:
+            continue
+        hit = _first_match(r.get("patterns"), text + "\n" + str(job.get("application_url") or ""))
+        if hit:
+            return MANUAL, name, f"matched {hit.strip()!r}"
+
+    if (r := on(manual, "seniority_above_candidate")) is not None:
+        hit = _first_match(r.get("title_patterns"), title)
+        if hit:
+            return MANUAL, "seniority_above_candidate", f"title says {hit.strip()!r}"
+        years = profile_years(profile or {})
+        required = _required_years(job)
+        margin = float(r.get("years_margin") or 3)
+        if years is not None and required is not None and required >= years + margin:
+            return MANUAL, "seniority_above_candidate", (
+                f"requires {required:g}+ years; profile states {years:g}")
+    return None
+
+
+def _find_duplicate(job: dict, others: list[dict], threshold: float, display_company) -> str | None:
+    """URL of an earlier, kept posting that this one duplicates."""
+    company = (display_company(job) or "").strip().lower()
+    title = _norm_title(job.get("title") or "")
+    fp = _desc_fingerprint(job)
+    mine = (job.get("discovered_at") or "", job.get("url") or "")
+    for other in others:
+        if other.get("url") == job.get("url") or other.get("red_flag_action") == SKIP:
+            continue
+        if (other.get("discovered_at") or "", other.get("url") or "") >= mine:
+            continue  # only an earlier posting can be the original
+        same_desc = fp is not None and fp == _desc_fingerprint(other) and \
+            _norm_title(other.get("title") or "") == title
+        same_company = company and company == (display_company(other) or "").strip().lower()
+        similar = difflib.SequenceMatcher(None, title, _norm_title(other.get("title") or "")).ratio()
+        if same_desc or (same_company and similar >= threshold):
+            return other.get("url")
+    return None
+
+
+def ats_rank(job: dict) -> int:
+    """0 for an employer ATS posting, 1 for an open job-board posting."""
+    target = f"{job.get('application_url') or ''} {job.get('url') or ''}"
+    return 0 if _ATS_RE.search(target) else 1
+
+
+def ats_rank_sql(alias: str = "") -> str:
+    """SQL expression equal to ats_rank() for ORDER BY clauses."""
+    p = f"{alias}." if alias else ""
+    hosts = ("myworkdayjobs.com", ".workday.com", "greenhouse.io", "grnh.se", "lever.co", "ashbyhq.com")
+    conds = " OR ".join(
+        f"LOWER(COALESCE({p}application_url, '') || ' ' || COALESCE({p}url, '')) LIKE '%{h}%'"
+        for h in hosts
+    )
+    return f"(CASE WHEN {conds} THEN 0 ELSE 1 END)"
+
+
+# ── Pipeline entry point ──────────────────────────────────────────────────
+
+def screen_jobs(conn, jobs: list[dict], *, profile: dict | None = None,
+                rules: dict | None = None) -> list[dict]:
+    """Apply red-flag rules to ``jobs``, persist verdicts, return the kept jobs.
+
+    Skipped postings are archived (with the rule in the audit trail) and
+    removed from the returned list. Manual-review postings stay in the list
+    but are marked so apply never picks them up. Postings already screened
+    keep their earlier verdict unless their text changed (a description was
+    added since), in which case they are screened again.
+    """
+    from applypilot.database import transition_state
+
+    if not jobs:
+        return []
+    rules = rules if rules is not None else load_rules()
+    if profile is None:
+        try:
+            profile = config.load_profile()
+        except FileNotFoundError:
+            profile = {}
+    excluded = _excluded_titles()
+    others = [dict(r) for r in conn.execute(
+        "SELECT url, title, company, site, strategy, application_url, discovered_at, "
+        "full_description, red_flag_action FROM jobs"
+    ).fetchall()]
+    now = datetime.now(UTC).isoformat()
+
+    kept: list[dict] = []
+    counts: dict[str, int] = {}
+    for job in jobs:
+        verdict = evaluate(job, rules, profile=profile, others=others, excluded_titles=excluded)
+        action, rule, detail = verdict if verdict else (None, None, None)
+        conn.execute(
+            "UPDATE jobs SET red_flag_action = ?, red_flag_rule = ?, red_flag_detail = ?, "
+            "red_flag_checked_at = ? WHERE url = ?",
+            (action, rule, detail, now, job["url"]),
+        )
+        job.update(red_flag_action=action, red_flag_rule=rule, red_flag_detail=detail)
+        for o in others:
+            if o["url"] == job["url"]:
+                o["red_flag_action"] = action
+        if action:
+            counts[f"{action}:{rule}"] = counts.get(f"{action}:{rule}", 0) + 1
+            log.info("Red flag %s [%s] %s: %s", action.upper(), rule,
+                     (job.get("title") or "?")[:60], detail)
+        if action == SKIP:
+            transition_state(conn, job["url"], "archived", reason=f"red_flag:{rule}",
+                             metadata={"rule": rule, "detail": detail}, force=True)
+            continue
+        kept.append(job)
+    conn.commit()
+    if counts:
+        log.info("Red-flag filter: %d checked, %d kept; %s", len(jobs), len(kept),
+                 ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    return kept
