@@ -8,7 +8,7 @@ SETUP = (ROOT / ".claude" / "commands" / "setup.md").read_text(encoding="utf-8")
 
 def test_setup_covers_every_step():
     for needle in ("Python 3.11", "Node.js 18", "Chrome", "claude --version",
-                   "python -m venv", "--no-deps python-jobspy", "curl_cffi",
+                   "-m venv", "pip install -e .", "curl_cffi",
                    "claude auth status", "subscriptionType", "ANTHROPIC_API_KEY",
                    "applypilot doctor", "applypilot init", "normal terminal",
                    "skills_allowlist.json", "red_flags.yaml", "salary floor",

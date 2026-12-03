@@ -6,7 +6,15 @@ You are setting up ApplyPilot for the person in this session. Work through the
 steps below in order. Explain each step in one or two plain sentences before you
 run anything, show the result, and stop to fix problems before moving on.
 
+Say this first, plainly: ApplyPilot requires a paid Claude plan (Pro or Max).
+Without one, no scoring, tailoring, cover letters or applying will work.
+
 Ground rules for the whole setup:
+- Do not assume anything about their machine. Check the operating system first
+  and use the commands for it. Use forward slashes; they work in PowerShell,
+  Git Bash and macOS shells.
+- Each command may run in a fresh shell, so do not rely on an activated virtual
+  environment: call the programs inside `.venv` by path, as shown below.
 - Ask for NO API keys of any kind (no Anthropic, OpenAI, Gemini, DeepSeek,
   CapSolver or other keys). Every AI step runs through Claude Code on the
   person's own Claude subscription. If they offer a key, tell them it is not
@@ -20,35 +28,47 @@ Ground rules for the whole setup:
 ## 1. Prerequisites
 
 Check each and report a short table (found / version / what to do if missing):
-- Python 3.11 or newer: `python --version` (or `python3 --version`)
+- A Claude Pro or Max plan (ask them to confirm)
+- Git: `git --version`
+- Python 3.11, 3.12 or 3.13:
+  - Windows: `py --version`, or `python --version`. If `python` prints nothing
+    or opens the Microsoft Store, Python is not installed: use the installer
+    from python.org and tick "Add python.exe to PATH".
+  - macOS: `python3 --version` (the version bundled with macOS is often too
+    old; install from python.org or with Homebrew)
 - Node.js 18 or newer: `node --version` (needed for the browser tools)
-- Google Chrome or Chromium installed
+- Google Chrome
 - Claude Code: `claude --version`
 
 If something is missing, give the official install link and wait until it is
-installed before continuing.
+installed before continuing. A newly installed program may need the terminal
+and Claude Code to be restarted before it is found.
 
 ## 2. Install ApplyPilot into a virtual environment
 
-From the repository root:
+From the repository root. `PY` below means `.venv/Scripts/python` on Windows and
+`.venv/bin/python` on macOS and Linux.
 
 ```bash
-python -m venv .venv
-# Windows:  .venv\Scripts\activate      macOS/Linux:  source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e .
-# python-jobspy pins an exact numpy version that breaks pip's resolver, so it
-# is installed without dependencies and its runtime dependencies are added:
-python -m pip install --no-deps python-jobspy
-python -m pip install beautifulsoup4 curl_cffi markdownify pydantic requests
+# Windows (use `python` instead of `py -3` if `py` is not available)
+py -3 -m venv .venv
+# macOS / Linux
+python3 -m venv .venv
+
+PY -m pip install --upgrade pip
+PY -m pip install -e .
+PY -m playwright install chromium
 ```
 
-If `curl_cffi` fails to install (no prebuilt wheel for this Python version or
-platform), say so plainly: job-board discovery through JobSpy will not work
-until it installs, but the rest of ApplyPilot will. Suggest a Python version
-with a wheel (3.11 to 3.13) and retry.
+The last command downloads the browser used to read job postings and make PDFs.
 
-Confirm with `applypilot --version`.
+If pip cannot install `curl_cffi` or `python-jobspy` (no prebuilt package for
+this Python version or platform), say so plainly and recreate `.venv` with
+Python 3.12 or 3.13.
+
+Confirm with `.venv/Scripts/applypilot --version` (Windows) or
+`.venv/bin/applypilot --version` (macOS / Linux). Every `applypilot` command in
+the steps below means that program.
 
 ## 3. Claude plan login and billing safety
 
@@ -70,8 +90,15 @@ Run `applypilot doctor` and walk through anything not OK.
 
 ## 5. Profile, resume and searches
 
-`applypilot init` is interactive, so it must run in a normal terminal, not
-inside this session. Ask them to run it there and come back when it is done.
+**`applypilot init` must run in a normal terminal, not inside this Claude Code
+session.** It asks questions interactively and will hang or fail here. Give them
+the exact lines to paste, with the real folder path filled in:
+
+- Windows (PowerShell): `cd "<repo folder>"` then `.\.venv\Scripts\applypilot init`
+- macOS / Linux (Terminal): `cd "<repo folder>"` then `./.venv/bin/applypilot init`
+
+Tell them to have their resume ready as a plain-text `.txt` file (offer to help
+make one from a PDF or Word file first). Ask them to come back when it is done.
 Tell them what it will ask for: their resume (text or PDF), contact details,
 work authorization, pay expectations, target roles and locations. It does not
 ask for any API key.
@@ -137,8 +164,13 @@ Recommend keeping 15.
    one of today's top-scored postings with them).
 3. Run `applypilot run tailor cover` so that posting has a package, then
    `applypilot check` and show its pre-submit result.
-4. Run exactly one dry run: `applypilot apply --url <their URL> --limit 1`.
-   This fills the form but never submits. Never add `--live`.
-5. Tell them where to review the package (`~/.applypilot/presubmit_report.md`
-   and the tailored resume and cover letter) and that `--live` is the only way
-   anything is ever submitted.
+4. Run `applypilot review` and ask them to read
+   `~/.applypilot/review_for_ai.md` (their home folder, `.applypilot`) before
+   any apply.
+5. Run exactly one dry run:
+   `applypilot apply --url <their URL> --limit 1 --workers 1`.
+   A Chrome window opens and the form is filled, never submitted. A dry run
+   never signs in or creates an account; Workday postings are always left for
+   them to apply to by hand. Never add `--live`.
+6. Tell them that `--live` is the only way anything is ever submitted, and point
+   them to the go-live steps in `QUICKSTART.md`.
