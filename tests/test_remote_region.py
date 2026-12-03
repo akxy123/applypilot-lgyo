@@ -75,3 +75,20 @@ def test_example_settings_match_the_defaults():
     from applypilot import config, settings
     example = yaml.safe_load((config.CONFIG_DIR / "settings.example.yaml").read_text(encoding="utf-8"))
     assert example["location"] == settings.DEFAULT_SETTINGS["location"]
+
+
+@pytest.mark.parametrize("text", [
+    "Notice: certain states require employers to publish pay ranges.",
+    "In certain states and cities, pay is listed below.",
+])
+def test_a_pay_notice_is_not_a_hiring_limit(text):
+    assert regions.remote_region_problem(job("Remote, US", text), WEST) is None
+
+
+@pytest.mark.parametrize("text", [
+    "Staff may live in any of the 50 states.",
+    "Location: remote across the United States.",
+])
+def test_more_nationwide_wording(text):
+    assert regions.remote_region_problem(job("Boston, MA (Remote)", text), WEST) is None
+    assert regions.remote_region_problem(job("Remote", text, title="Designer, East Region"), WEST) is None

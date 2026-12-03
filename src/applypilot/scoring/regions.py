@@ -53,6 +53,8 @@ _NATIONWIDE = re.compile(
     rf"|\ball\s+50\s+(?:{_US}\s*)?states\b"
     r"|\bu\.?s\.?[- ]wide\b"
     r"|open to candidates anywhere"
+    r"|\bany (?:of the )?50 (?:united )?states\b"
+    rf"|\bremote\s+(?:anywhere\s+)?(?:within|across|throughout)\s+(?:the\s+)?{_US}"
     r"|(?:remote|work\w*|hiring|candidates|applicants|located|based)[^.\n]{0,40}\bnationwide\b"
     r"|\bnationwide\b[^.\n]{0,20}(?:remote|hiring|candidates)",
     re.IGNORECASE,
@@ -60,6 +62,9 @@ _NATIONWIDE = re.compile(
 
 _SELECT_STATES = re.compile(
     r"\b(?:select|certain|specific|approved|the following|these)\s+(?:u\.?\s?s\.?\s+)?states\b", re.IGNORECASE)
+# "Certain states require employers to post pay" is not a hiring limit.
+_HIRING_WORDS = re.compile(r"remote|eligib|\bhir|resid|available|open to|\bonly\b|consider", re.IGNORECASE)
+_PAY_NOTICE = re.compile(r"\s*(?:(?:and|or)\s+(?:localities|jurisdictions|cities)\b|require)", re.IGNORECASE)
 _MUST_LIVE = re.compile(
     r"(?i:must\s+(?:currently\s+)?(?:reside|live|be\s+(?:located|based|residing|living)))"
     r"\s+(?i:in|within|near|around)\b(?=\s+(?:(?:the|one of|any of)\s+)?(?:following|[A-Z]))")
@@ -173,12 +178,13 @@ def remote_region_problem(job: dict, profile: dict | None) -> str | None:
         return any(_REGION_WORDS.get(w.lower()) in allowed for w in re.findall(rf"(?i)\b({_WORDS})\b", window))
 
     marker = title_region(title)
-    if marker and marker not in allowed:
-        return f"the title is for the {marker} region; yours is {where}"
-
-    limited = _SELECT_STATES.search(text)
-    if limited and not named_here(text[limited.end():limited.end() + 300]):
-        return f"remote only in {limited.group(0)!r} and {state or 'your state'} is not listed"
+    for limited in _SELECT_STATES.finditer(text):
+        before = re.split(r"\n|(?<=[a-z]{3})\.\s", text[max(0, limited.start() - 80):limited.start()])[-1]
+        after = text[limited.end():limited.end() + 300]
+        if _PAY_NOTICE.match(after) or not _HIRING_WORDS.search(before + after.split(". ")[0][:60]):
+            continue
+        if not named_here(after):
+            return f"remote only in {limited.group(0)!r} and {state or 'your state'} is not listed"
     for must in _MUST_LIVE.finditer(text):
         window = text[must.end():must.end() + 200].split("\n\n")[0]
         if re.match(rf"(?i)\s*(?:the\s+)?(?:continental\s+)?{_US}(?!\s*(?:state|of))", window):
@@ -192,11 +198,12 @@ def remote_region_problem(job: dict, profile: dict | None) -> str | None:
     for span in required:
         if not (_zone_regions(_zones(span)) & allowed):
             return f"requires a time zone outside your region ({span.strip()[:60]!r})"
-    if required or marker:
+    if required:
         return None
-
     if _NATIONWIDE.search(text) or _NATIONWIDE.search(location) or re.search(r"(?i)nationwide|anywhere", location):
         return None
+    if marker:
+        return None if marker in allowed else f"the title is for the {marker} region; yours is {where}"
     states = states_in(location)
     if states:
         if any(region_of(s) in allowed for s in states):
