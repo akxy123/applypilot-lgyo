@@ -77,3 +77,9 @@ def test_status_shows_remaining(conn, seed_job):
     out = CliRunner().invoke(app, ["status"]).output
     assert "Tailored packages" in out and "1/3" in out
     assert "Live submissions" in out
+
+
+def test_zero_cap_means_none(conn, tmp_path):
+    (tmp_path / "settings.yaml").write_text("llm:\n  daily_cap: 0\n", encoding="utf-8")
+    assert daily_cap.cap() == 0
+    assert daily_cap.packages_remaining(conn) == 0

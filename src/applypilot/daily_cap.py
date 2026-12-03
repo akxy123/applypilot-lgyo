@@ -11,7 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 def cap() -> int:
     from applypilot import settings
-    return int((settings.load_settings().get("llm") or {}).get("daily_cap") or 15)
+    value = (settings.load_settings().get("llm") or {}).get("daily_cap")
+    return 15 if value is None else max(0, int(value))
 
 
 def local_day_bounds_utc(now: datetime | None = None) -> tuple[str, str]:
