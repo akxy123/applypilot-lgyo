@@ -59,6 +59,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "apply": {
         # "generated": upload the tailored resume. "file": upload resume_file
         # (default ~/.applypilot/resume.pdf) for every application instead.
+        # Minutes a paused application waits for you (captcha, login...) before
+        # it is moved to the manual list and the queue goes on. 0 = wait forever.
+        "pause_minutes": 15,
         "resume_upload": "generated",
         "resume_file": "",
     },

@@ -522,6 +522,33 @@ def _stdin_says_done(line: str) -> bool:
     return bool(line) and line.strip().lower() in ("done", "d", "")
 
 
+def _pause_seconds() -> float:
+    """How long a pause waits for the user (settings apply.pause_minutes; 0 = forever)."""
+    from applypilot import settings
+    try:
+        minutes = float(settings.get("apply.pause_minutes", 15))
+    except (TypeError, ValueError):
+        minutes = 15.0
+    return max(0.0, minutes) * 60
+
+
+def _park_unanswered(url: str, reason: str, dry_run: bool) -> None:
+    """Nobody came: hand the job to the manual list. A dry run leaves it as it was."""
+    from applypilot.apply.launcher import _db_retry_commit, _db_retry_execute, release_lock
+    reset_needs_human(url)
+    if dry_run:
+        release_lock(url)
+        return
+    conn = get_connection()
+    _db_retry_execute(conn, """
+        UPDATE jobs SET apply_status = 'manual', apply_category = 'manual_only',
+                       apply_error = ?, agent_id = NULL
+        WHERE url = ?
+    """, (f"needed you and nobody answered: {reason}", url))
+    transition_state(conn, url, "manual_only", reason=f"pause timed out: {reason}"[:200], force=True)
+    _db_retry_commit(conn)
+
+
 def _run_hitl(
     worker_id: int,
     port: int,
@@ -647,9 +674,19 @@ def _run_hitl(
         threading.Thread(target=_stdin_done_reader, daemon=True).start()
 
     # 8. Wait, with Chrome-crash recovery.
+    limit = _pause_seconds()
+    deadline = time.monotonic() + limit if limit else None
     while stop_event is None or not stop_event.is_set():
-        if hitl_event.wait(timeout=5.0):
+        remaining = 5.0 if deadline is None else min(5.0, max(0.0, deadline - time.monotonic()))
+        if hitl_event.wait(timeout=remaining):
             break
+        if deadline is not None and time.monotonic() >= deadline:
+            _stop_hitl_listener(worker_id)
+            _unregister_waiting(worker_id)
+            _park_unanswered(job["url"], reason, dry_run)
+            if add_event:
+                add_event(f"[W{worker_id}] Nobody answered: moved to the manual list")
+            return None
         if chrome_proc and chrome_proc.poll() is not None:
             if add_event:
                 add_event(f"[W{worker_id}] Chrome crashed during HITL; relaunching...")

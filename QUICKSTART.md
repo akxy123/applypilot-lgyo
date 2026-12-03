@@ -74,7 +74,7 @@ Some postings are left for you to apply to by hand, including all Workday sites 
 
 **Workday and any other site that wants an account or login goes on that manual list.** ApplyPilot's dry run never creates an account, and Workday is never auto-applied: sign in yourself and upload the documents listed there.
 
-**If a live application pauses** (usually a "Verify you are human" box), nothing has been sent yet. Do the check yourself in the Chrome window, then type `done` in the terminal where `applypilot apply` is running. A **Done** button may not appear in the browser. Wait for the confirmation.
+**If a live application pauses** (usually a "Verify you are human" box), nothing has been sent yet. Do the check yourself in the Chrome window, then type `done` in the terminal where `applypilot apply` is running. You can also click **Done** on the banner in the browser. Wait for the confirmation. If nobody answers within 15 minutes, the job moves to the manual list and the next one starts (`apply: pause_minutes` in `settings.yaml`; 0 waits forever).
 
 ## Never
 

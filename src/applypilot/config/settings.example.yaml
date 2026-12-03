@@ -36,6 +36,9 @@ design:
   seniority_exclude: [intern, director, vp, vice president, head of, chief]
 
 apply:
+  # Minutes a paused application waits for you before it moves to the
+  # manual list and the queue goes on. 0 = wait forever.
+  pause_minutes: 15
   # generated: upload the tailored resume for each posting (default).
   # file:      upload your own resume file for every application instead;
   #            resume_file defaults to ~/.applypilot/resume.pdf.
