@@ -525,6 +525,31 @@ VALID_TRANSITIONS: dict[str, frozenset[str]] = {
 }
 
 
+def apply_ready_sql(alias: str = "", max_attempts: int | None = None) -> str:
+    """SQL predicate for "apply may pick this job up", shared by every caller.
+
+    Selection is by the canonical ``state`` column: ``ready_to_apply``, or
+    ``apply_failed`` while retries remain. The job must also have a tailored
+    resume AND a cover letter, an application URL, no submission yet, be
+    eligible, and not be red-flagged for skip or manual review. acquire_job,
+    the pending_apply stage and every "ready" count in ``applypilot status``
+    use this one definition so they agree.
+    """
+    from applypilot.config import DEFAULTS
+    p = f"{alias}." if alias else ""
+    retries = int(DEFAULTS["max_apply_attempts"] if max_attempts is None else max_attempts)
+    return (
+        f"({p}state = 'ready_to_apply' "
+        f" OR ({p}state = 'apply_failed' AND COALESCE({p}apply_attempts, 0) < {retries})) "
+        f"AND {p}tailored_resume_path IS NOT NULL AND {p}tailored_resume_path != '' "
+        f"AND {p}cover_letter_path IS NOT NULL AND {p}cover_letter_path != '' "
+        f"AND {p}application_url IS NOT NULL AND {p}application_url != '' "
+        f"AND {p}applied_at IS NULL "
+        f"AND ({p}eligibility IS NULL OR {p}eligibility = 'eligible') "
+        f"AND COALESCE({p}red_flag_action, '') NOT IN ('skip', 'manual')"
+    )
+
+
 def transition_state(conn: sqlite3.Connection, job_url: str, to_state: str,
                      reason: str | None = None,
                      metadata: dict | None = None,
@@ -963,11 +988,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
     ).fetchone()[0]
 
     stats["ready_to_apply"] = conn.execute(
-        "SELECT COUNT(*) FROM jobs "
-        "WHERE tailored_resume_path IS NOT NULL "
-        "AND applied_at IS NULL "
-        "AND application_url IS NOT NULL "
-        "AND (eligibility IS NULL OR eligibility = 'eligible')"
+        f"SELECT COUNT(*) FROM jobs WHERE {apply_ready_sql()}"
     ).fetchone()[0]
 
     stats["needs_human"] = conn.execute(
@@ -1003,9 +1024,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         SELECT
             fit_score,
             SUM(CASE WHEN applied_at IS NOT NULL THEN 1 ELSE 0 END)            AS applied,
-            SUM(CASE WHEN applied_at IS NULL
-                      AND cover_letter_path IS NOT NULL
-                      AND COALESCE(apply_status,'') NOT IN ('applied','manual','needs_human')
+            SUM(CASE WHEN {ready}
                  THEN 1 ELSE 0 END)                                             AS cover_ready,
             SUM(CASE WHEN applied_at IS NULL
                       AND tailored_resume_path IS NOT NULL
@@ -1022,7 +1041,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         WHERE fit_score >= 6
         GROUP BY fit_score
         ORDER BY fit_score DESC
-    """).fetchall()
+    """.replace("{ready}", apply_ready_sql())).fetchall()
     stats["score_funnel"] = [
         {"score": row[0], "applied": row[1], "cover_ready": row[2],
          "tailored": row[3], "needs_tailor": row[4], "errors": row[5]}
@@ -1585,12 +1604,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
             "AND COALESCE(red_flag_action, '') != 'skip'"
         ),
         "tailored": "tailored_resume_path IS NOT NULL",
-        "pending_apply": (
-            "tailored_resume_path IS NOT NULL AND applied_at IS NULL "
-            "AND application_url IS NOT NULL "
-            "AND (eligibility IS NULL OR eligibility = 'eligible') "
-            "AND COALESCE(red_flag_action, '') NOT IN ('skip', 'manual')"
-        ),
+        "pending_apply": apply_ready_sql(),
         "applied": "applied_at IS NOT NULL",
     }
 

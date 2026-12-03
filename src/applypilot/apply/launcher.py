@@ -26,6 +26,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import (
+    apply_ready_sql,
     get_connection,
     categorize_apply_result,
     commit_with_retry,
@@ -1499,12 +1500,12 @@ def acquire_job(target_url: str | None = None,
 
         if target_url:
             like = f"%{target_url.split('?')[0].rstrip('/')}%"
-            row = conn.execute("""
+            row = conn.execute(f"""
                 SELECT url, title, site, application_url, tailored_resume_path,
                        fit_score, location, full_description, cover_letter_path, company
                 FROM jobs
                 WHERE (url = ? OR application_url = ? OR application_url LIKE ? OR url LIKE ?)
-                  AND tailored_resume_path IS NOT NULL
+                  AND {apply_ready_sql()}
                   AND (apply_status IS NULL OR apply_status != 'in_progress')
                 ORDER BY
                     CASE WHEN url = ? OR application_url = ? THEN 0 ELSE 1 END
@@ -1580,14 +1581,10 @@ def acquire_job(target_url: str | None = None,
                        j.full_description, j.cover_letter_path, j.company,
                        j.strategy
                 FROM jobs j
-                WHERE j.tailored_resume_path IS NOT NULL
+                WHERE {apply_ready_sql("j")}
                   AND (j.apply_status IS NULL OR j.apply_status = 'failed')
                   AND (j.apply_attempts IS NULL OR j.apply_attempts < ?)
                   AND j.fit_score >= ?
-                  AND j.application_url IS NOT NULL
-                  AND j.application_url != ''
-                  AND (j.eligibility IS NULL OR j.eligibility = 'eligible')
-                  AND COALESCE(j.red_flag_action, '') NOT IN ('skip', 'manual')
                   {max_score_filter}
                   AND {site_filter}
                   AND {url_filter}

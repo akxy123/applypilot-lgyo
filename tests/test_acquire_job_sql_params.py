@@ -7,6 +7,17 @@ produced invalid SQL, and a crafted value in sites.yaml could inject SQL.
 
 from __future__ import annotations
 
+import pytest
+
+
+@pytest.fixture
+def seed_job(seed_job):
+    """Jobs seeded here are apply candidates: resume + cover letter, ready_to_apply."""
+    def _seed(conn, **kw):
+        kw.setdefault("state", "ready_to_apply")
+        return seed_job(conn, **kw)
+    return _seed
+
 
 def _setup(monkeypatch, sites=(), patterns=()):
     from applypilot import config
