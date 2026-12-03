@@ -42,7 +42,8 @@ def build_review_pack(conn=None) -> tuple[str, int]:
         "AND COALESCE(package_version, 0) >= ? AND COALESCE(state, '') != 'archived' "
         "ORDER BY fit_score DESC, company", (SCORER_VERSION,))]
     lines = ["# ApplyPilot review pack", "",
-             f"{len(jobs)} application package(s) waiting. Nothing here has been submitted.", "", PROMPT, "", "---", ""]
+             f"{len(jobs)} application package(s) waiting. Nothing here has been submitted.", "",
+             "Jobs you have to apply to yourself are listed by `applypilot manual`.", "", PROMPT, "", "---", ""]
     for number, job in enumerate(jobs, 1):
         check = check_package(conn, job, profile, master, settings)
         result = "PASS" if check.passed else "FAIL: " + "; ".join(check.reasons)

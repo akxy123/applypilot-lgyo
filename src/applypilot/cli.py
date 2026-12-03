@@ -757,6 +757,18 @@ def review() -> None:
 
 
 @app.command()
+def manual() -> None:
+    """List the jobs you have to apply to by hand, with reasons and documents."""
+    _bootstrap()
+
+    from applypilot.manual_list import write_manual_list
+
+    path, text = write_manual_list()
+    typer.echo(text)
+    typer.echo(f"Saved to {path}")
+
+
+@app.command()
 def dashboard() -> None:
     """Generate and open the HTML dashboard in your browser."""
     _bootstrap()

@@ -55,7 +55,7 @@ There is a cap of **15** packages and 15 live applications a day.
 3. Submit it: add `--live` to the same command. **Watch the Chrome window** until you see the confirmation.
 4. Do your first 10 live applications this way, one at a time with `--url`. Only then consider more at once.
 
-Some postings are left for you to apply to by hand, including all Workday sites (each needs its own account), forms that ask custom questions, and "email us your resume".
+Some postings are left for you to apply to by hand, including all Workday sites (each needs its own account), forms that ask custom questions, and "email us your resume". `applypilot manual` lists them with the reason, the posting link and where the resume and cover letter are.
 
 ## Never
 
