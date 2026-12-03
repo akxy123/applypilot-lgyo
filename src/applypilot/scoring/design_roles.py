@@ -106,6 +106,25 @@ def case_study_errors(letter: str, study: dict | None, profile: dict) -> list[st
         errors.append(f'Does not cite the case study "{study["title"]}" by title.')
     for other in (profile or {}).get("case_studies") or []:
         t = (other.get("title") or "").strip() if isinstance(other, dict) else ""
-        if t and t != study["title"] and t.lower() in low:
+        if t and t != study["title"] and _cites(letter or "", other, study):
             errors.append(f'Cites a second case study "{t}"; cite only "{study["title"]}".')
     return errors
+
+
+def _cites(letter: str, other: dict, chosen: dict) -> bool:
+    """True when the letter refers to ``other`` as a case study.
+
+    A title is often a plain description of work that is also on the resume
+    ("mobile onboarding flow"), so only the title as written, the title next
+    to "case study", or its own link counts.
+    """
+    title = other["title"].strip()
+    if title in letter:
+        return True
+    t = re.escape(title.lower())
+    if re.search(rf"{t}\W+case stud|case stud(?:y|ies)\W+(?:\w+\W+){{0,2}}{t}", letter.lower()):
+        return True
+    url = str(other.get("url") or "").strip().rstrip("/")
+    if url and url != str(chosen.get("url") or "").strip().rstrip("/"):
+        return re.search(re.escape(url) + r"(?![\w/-])", letter) is not None
+    return False
