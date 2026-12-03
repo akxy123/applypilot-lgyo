@@ -80,3 +80,11 @@ def test_apply_prompt_never_names_the_job_board(tmp_path, monkeypatch):
     assert "Company: unknown" in text
     named = build_prompt(dict(job, company="Globex"), "TAILORED", doc_format="docx")
     assert "Company: Globex" in named
+
+
+def test_profile_urls_are_not_job_board_mentions():
+    """The candidate's own LinkedIn profile link is not naming LinkedIn as employer."""
+    header = "Jordan Sample | jordan@example.com | linkedin.com/in/jordansample"
+    assert job_boards_named(header) == []
+    assert job_boards_named("See https://www.linkedin.com/in/jordan-sample for more.") == []
+    assert job_boards_named("I found this role on Indeed.") == ["indeed"]

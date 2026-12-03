@@ -101,11 +101,17 @@ def is_job_board(name: str | None) -> bool:
     return n in JOB_BOARD_NAMES or f"{n}.com" in JOB_BOARD_NAMES
 
 
+# URLs and bare domains, e.g. the candidate's own linkedin.com/in/... profile
+# link in a resume header or letter sign-off: never an employer mention.
+_URL_RE = re.compile(r"(?:https?://|www\.)\S+|\b[\w.-]+\.(?:com|net|org|io|co|ai)(?:/\S*)?", re.IGNORECASE)
+
+
 def job_boards_named(text: str, company: str | None = None) -> list[str]:
-    """Job-board names mentioned in ``text``, ignoring the real employer's own name."""
+    """Job-board names mentioned in ``text``, ignoring the real employer's own
+    name and any URL (a profile link is not a claim about the employer)."""
     own = (company or "").strip().lower()
     found: list[str] = []
-    for m in _JOB_BOARD_RE.finditer(text or ""):
+    for m in _JOB_BOARD_RE.finditer(_URL_RE.sub(" ", text or "")):
         name = m.group(1).lower()
         if own and (name == own or name in own.split()):
             continue  # the posting really is at this company
