@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from applypilot.config import RESUME_PATH, TAILORED_DIR, load_profile
 from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
 from applypilot.llm import get_client
+from applypilot.scoring.header_title import header_title
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
 from applypilot.scoring.validator import (
     is_job_board,
@@ -265,7 +266,8 @@ def _skills_lines(skills) -> list[str]:
     return lines
 
 
-def assemble_resume_text(data: dict, profile: dict) -> str:
+def assemble_resume_text(data: dict, profile: dict, job: dict | None = None,
+                         header_mode: str | None = None) -> str:
     """Convert JSON resume data to formatted plain text.
 
     Header (name, location, contact) is ALWAYS code-injected from the profile,
@@ -274,6 +276,9 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
     Args:
         data: Parsed JSON resume from the LLM.
         profile: User profile dict from load_profile().
+        job: The posting. When given, the header title is chosen by code
+            (header_title(), settings resume.header_title), never the model.
+        header_mode: Override for settings resume.header_title.
 
     Returns:
         Formatted resume text.
@@ -283,7 +288,10 @@ def assemble_resume_text(data: dict, profile: dict) -> str:
 
     # Header -- always code-injected from profile
     lines.append(personal.get("full_name", ""))
-    lines.append(sanitize_text(_as_text(data.get("title", "Software Engineer"))))
+    if job is not None:
+        lines.append(sanitize_text(header_title(job, profile, header_mode)))
+    else:
+        lines.append(sanitize_text(_as_text(data.get("title", "Software Engineer"))))
 
     # Location from search config or profile -- leave blank if not available
     # The location line is optional; the original used a hardcoded city.
@@ -488,12 +496,12 @@ def tailor_resume(
             if attempt < max_retries:
                 continue
             # Last attempt -- assemble whatever we got
-            tailored = assemble_resume_text(data, profile)
+            tailored = assemble_resume_text(data, profile, job)
             report["status"] = "failed_validation"
             return tailored, report
 
         # Assemble text (header injected by code, em dashes auto-fixed)
-        tailored = assemble_resume_text(data, profile)
+        tailored = assemble_resume_text(data, profile, job)
 
         # Layer 2: LLM judge — skip on first clean pass to save an LLM call
         is_clean = not validation.get("warnings")

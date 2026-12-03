@@ -1,0 +1,10 @@
+# ApplyPilot settings. Copy to ~/.applypilot/settings.yaml and edit.
+# Every key is optional; anything you leave out keeps the default shown here.
+
+resume:
+  # Title printed under your name on every tailored resume.
+  #   posting: the posting's own title, with emoji and punctuation removed
+  #            (text after a separator such as " | " or " - " is dropped)
+  #   profile: always the same title, from profile.json
+  #            experience.resume_title (falls back to experience.target_role)
+  header_title: posting

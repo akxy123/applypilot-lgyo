@@ -1,0 +1,68 @@
+"""User settings: ~/.applypilot/settings.yaml merged over built-in defaults.
+
+Only keys the user sets are overridden; everything else keeps the default
+below. See config/settings.example.yaml for the documented file.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+from typing import Any
+
+from applypilot import config
+
+log = logging.getLogger(__name__)
+
+SETTINGS_FILE_NAME = "settings.yaml"
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "resume": {
+        # "posting": header title = the posting's title, cleaned of emoji and
+        #            punctuation. "profile": a fixed title from profile.json
+        #            (experience.resume_title, else target_role).
+        "header_title": "posting",
+    },
+}
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for key, value in (override or {}).items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def settings_path():
+    return config.APP_DIR / SETTINGS_FILE_NAME
+
+
+def load_settings() -> dict[str, Any]:
+    """Return the effective settings (defaults + the user's settings.yaml)."""
+    import yaml
+
+    path = settings_path()
+    user: dict = {}
+    if path.exists():
+        try:
+            user = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            log.warning("Ignoring unreadable %s: %s", path, exc)
+            user = {}
+        if not isinstance(user, dict):
+            log.warning("Ignoring %s: top level must be a mapping", path)
+            user = {}
+    return _deep_merge(DEFAULT_SETTINGS, user)
+
+
+def get(dotted: str, default: Any = None) -> Any:
+    """Look up one setting by dotted path, e.g. get("resume.header_title")."""
+    node: Any = load_settings()
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return default
+        node = node[part]
+    return node
