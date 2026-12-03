@@ -271,6 +271,8 @@ HUMAN_REVIEW_PORT = 7373
 
 # Track Chrome processes per worker for cleanup
 _chrome_procs: dict[int, subprocess.Popen] = {}
+# CDP ports this process opened a browser on: the only ones it may sweep on exit.
+_launched_ports: set[int] = set()
 
 
 class _AdoptedChromeProcess:
@@ -1450,6 +1452,7 @@ def launch_chrome(worker_id: int, port: int | None = None,
     proc = subprocess.Popen(cmd, **kwargs)
     with _chrome_lock:
         _chrome_procs[worker_id] = proc
+        _launched_ports.add(port)
 
     # Give Chrome time to start and open the debug port
     time.sleep(3)
@@ -1517,18 +1520,22 @@ def reset_worker_dir(worker_id: int) -> Path:
 
 
 def cleanup_on_exit() -> None:
-    """Atexit handler: kill all Chrome processes and sweep CDP ports.
+    """Atexit handler: close the browsers this process opened.
 
-    Register this with atexit.register() at application startup.
+    Register this with atexit.register() at application startup. A process
+    that never launched Chrome (another command, a test run) must not touch
+    the CDP ports: a live apply may be using them.
     """
     with _chrome_lock:
         procs = dict(_chrome_procs)
         _chrome_procs.clear()
+        ports = set(_launched_ports)
+        _launched_ports.clear()
 
-    for wid, proc in procs.items():
+    for proc in procs.values():
         if proc.poll() is None:
             _kill_process_tree(proc.pid)
-        _kill_on_port(BASE_CDP_PORT + wid)
 
-    # Sweep base port for any orphan
-    _kill_on_port(BASE_CDP_PORT)
+    # Sweep our own ports for orphans
+    for port in ports:
+        _kill_on_port(port)
