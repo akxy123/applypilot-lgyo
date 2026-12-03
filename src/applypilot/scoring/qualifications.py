@@ -1,0 +1,136 @@
+"""Years of experience and education, taken verbatim from the candidate's data.
+
+Generated resumes and letters may not round up: a claim of more years than
+profile.json states, or a degree that the master resume (resume.txt) and
+profile do not contain, is an error that forces regeneration and fails the
+pre-submit check.
+"""
+
+from __future__ import annotations
+
+import re
+
+_WORD_NUMBERS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
+    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18,
+    "nineteen": 19, "twenty": 20,
+}
+_NUM = r"(\d+(?:\.\d+)?|" + "|".join(_WORD_NUMBERS) + r")"
+
+# "5+ years", "5 years of", "over 5 years", "more than 5 years", "5-7 years",
+# "nearly 5 years", "a decade of".
+_YEARS_RE = re.compile(
+    r"(?P<qual>over|more than|nearly|almost|about|around|approximately|at least)?\s*"
+    r"(?P<lo>" + _NUM[1:-1] + r")\s*(?P<plus>\+)?\s*"
+    r"(?:(?:-|–|to)\s*(?P<hi>" + _NUM[1:-1] + r")\s*\+?\s*)?"
+    r"(?P<unit>years?|yrs?)\b(?P<after>[^.;\n]{0,60})",
+    re.IGNORECASE,
+)
+
+# Degree kinds, each with the patterns that name it.
+DEGREE_PATTERNS: dict[str, re.Pattern] = {
+    "doctorate": re.compile(r"\bph\.?\s?d\b|\bdoctorate\b|\bdoctoral degree\b", re.IGNORECASE),
+    "mba": re.compile(r"\bm\.?b\.?a\b", re.IGNORECASE),
+    "master": re.compile(
+        r"\bmaster'?s\b|\bmasters? degree\b|\bmaster of\b|\bm\.\s?[as]\.|\bm\.?sc\b|\b(?:ma|ms)\s+(?:in|of)\s",
+        re.IGNORECASE),
+    "bachelor": re.compile(
+        r"\bbachelor'?s?\b|\bb\.\s?[as]\.|\bb\.?sc\b|\bbba\b|\b(?:ba|bs)\s+(?:in|of)\s|\b(?:ba|bs),",
+        re.IGNORECASE),
+    "associate": re.compile(r"\bassociate'?s?\s+(?:degree|of|in)\b|\ba\.a\.|\ba\.s\.", re.IGNORECASE),
+}
+
+
+def _to_number(token: str | None) -> float | None:
+    if not token:
+        return None
+    token = token.lower()
+    if token in _WORD_NUMBERS:
+        return float(_WORD_NUMBERS[token])
+    try:
+        return float(token)
+    except ValueError:
+        return None
+
+
+def profile_years(profile: dict) -> float | None:
+    """Most years the profile supports ("4" -> 4, "4-5" -> 5), or None if unset."""
+    raw = str(((profile or {}).get("experience") or {}).get("years_of_experience_total") or "")
+    nums = [_to_number(n) for n in re.findall(_NUM, raw, re.IGNORECASE)]
+    nums = [n for n in nums if n is not None]
+    return max(nums) if nums else None
+
+
+def years_claims(text: str) -> list[tuple[str, float, bool]]:
+    """Experience-length claims in ``text`` as (phrase, years, strictly_more).
+
+    Only phrases about the candidate's experience count ("5+ years of",
+    "5 years experience", "over 5 years in sales"); "grew revenue over 2
+    years" does not.
+    """
+    claims: list[tuple[str, float, bool]] = []
+    for m in _YEARS_RE.finditer(text or ""):
+        after = (m.group("after") or "").lower()
+        qual = (m.group("qual") or "").lower()
+        plus = bool(m.group("plus"))
+        is_experience = (
+            plus
+            or after.lstrip().startswith(("of ", "experience", "in ", "selling", "working", "across"))
+            or "experience" in after[:40]
+        )
+        if not is_experience:
+            continue
+        lo = _to_number(m.group("lo"))
+        hi = _to_number(m.group("hi"))
+        years = hi if hi is not None else lo
+        if years is None:
+            continue
+        strictly_more = qual in ("over", "more than") or (plus and hi is None)
+        claims.append((m.group(0).split("\n")[0].strip()[:60], years, strictly_more))
+    for m in re.finditer(r"\b(a|over a|more than a|nearly a) decade\b", text or "", re.IGNORECASE):
+        claims.append((m.group(0), 10.0, m.group(1).lower() in ("over a", "more than a")))
+    return claims
+
+
+def degree_kinds(text: str) -> set[str]:
+    return {kind for kind, pat in DEGREE_PATTERNS.items() if pat.search(text or "")}
+
+
+def qualification_errors(text: str, profile: dict, master_resume: str) -> list[str]:
+    """Errors for claims that exceed the profile's years or the resume's degrees."""
+    errors: list[str] = []
+    allowed_years = profile_years(profile)
+    if allowed_years is not None:
+        for phrase, years, strictly_more in years_claims(text):
+            # "5+ years" with 5 allowed is fine; "over 5 years" with 5 is not.
+            if years > allowed_years or (strictly_more and "+" not in phrase and years >= allowed_years):
+                errors.append(
+                    f'Claims "{phrase}" but the profile states {allowed_years:g} years of experience; '
+                    "state the profile's number exactly."
+                )
+    education_source = " ".join([
+        master_resume or "",
+        str(((profile or {}).get("experience") or {}).get("education_level") or ""),
+    ])
+    allowed_degrees = degree_kinds(education_source)
+    for kind in sorted(degree_kinds(text) - allowed_degrees):
+        errors.append(f"Mentions a {kind} degree that is not on the master resume.")
+    return errors
+
+
+def qualifications_prompt_block(profile: dict) -> str:
+    """Prompt lines that pin years and education to the candidate's real values."""
+    years = profile_years(profile)
+    raw_years = str(((profile or {}).get("experience") or {}).get("years_of_experience_total") or "").strip()
+    lines = []
+    if years is not None:
+        lines.append(
+            f"- Years of experience: {raw_years}. If you state years, use exactly this number. "
+            "Never round up, never write a larger number, never write \"over\"/\"more than\" it."
+        )
+    lines.append(
+        "- Education: only the degrees and schools written in the candidate's resume. "
+        "Never add, upgrade or imply a degree that is not there."
+    )
+    return "\n".join(lines)

@@ -22,6 +22,7 @@ from applypilot.database import get_connection, get_jobs_by_stage, transition_st
 from applypilot.llm import get_client
 from applypilot.scoring.header_title import header_title
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
+from applypilot.scoring.qualifications import qualification_errors, qualifications_prompt_block
 from applypilot.scoring.skills_allowlist import (
     ALLOWLIST_FILE_NAME,
     allowed_skills_text,
@@ -69,6 +70,7 @@ def _build_tailor_prompt(profile: dict) -> str:
 
     education = profile.get("experience", {})
     education_level = education.get("education_level", "")
+    qualifications_block = qualifications_prompt_block(profile)
 
     return f"""You are a senior technical recruiter rewriting a resume to get this person an interview.
 
@@ -109,6 +111,7 @@ EDUCATION: Copy every school from the ORIGINAL RESUME's education section — on
 - No em dashes. Use commas, periods, or hyphens.
 
 ## HARD RULES:
+{qualifications_block}
 - Do NOT invent work, companies, degrees, or certifications
 - Do NOT change real numbers ({metrics_str})
 - Preserved companies: {companies_str} -- names stay as-is
@@ -521,6 +524,17 @@ def tailor_resume(
 
         # Assemble text (header injected by code, em dashes auto-fixed)
         tailored = assemble_resume_text(data, profile, job)
+
+        # Years and education must not exceed the candidate's real values (Fix 6).
+        qual_errors = qualification_errors(tailored, profile, resume_text)
+        if qual_errors:
+            report["validator"] = {"passed": False, "errors": qual_errors,
+                                   "warnings": validation.get("warnings", [])}
+            avoid_notes.extend(qual_errors)
+            if attempt < max_retries:
+                continue
+            report["status"] = "failed_validation"
+            return tailored, report
 
         # Layer 2: LLM judge — skip on first clean pass to save an LLM call
         is_clean = not validation.get("warnings")

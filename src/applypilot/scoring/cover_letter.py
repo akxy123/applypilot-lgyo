@@ -16,6 +16,7 @@ from applypilot.config import COVER_LETTER_DIR, RESUME_PATH, load_profile
 from applypilot.database import get_connection, transition_state, write_with_retry
 from applypilot.llm import get_client
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
+from applypilot.scoring.qualifications import qualification_errors, qualifications_prompt_block
 from applypilot.scoring.skills_allowlist import load_allowlist
 from applypilot.scoring.validator import (
     sanitize_text,
@@ -98,6 +99,7 @@ ADDITIONAL BANNED PHRASES:
 "resonate" (any form), "align with" (any form: aligns with, aligned with)
 
 FABRICATION = INSTANT REJECTION:
+{qualifications_prompt_block(profile)}
 The candidate's real tools are ONLY: {skills_str}.
 Do NOT mention ANY tool not in this list. If the job asks for tools not listed, talk about the work you did, not the tools.
 
@@ -187,6 +189,11 @@ def generate_cover_letter(
         letter = _strip_preamble(letter)  # "Here is the letter:" before "Dear ..."
 
         validation = validate_cover_letter(letter, company)
+        # Years and education must not exceed the candidate's real values (Fix 6).
+        qual_errors = qualification_errors(letter, profile, resume_text)
+        if qual_errors:
+            validation = dict(validation, passed=False,
+                              errors=list(validation["errors"]) + qual_errors)
         if validation["passed"]:
             return letter, validation
 
