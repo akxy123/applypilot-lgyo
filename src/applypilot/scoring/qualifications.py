@@ -120,6 +120,35 @@ def revenue_wording_errors(text: str, master_resume: str) -> list[str]:
     return errors
 
 
+_MONTH = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
+_ROLE_LINE = re.compile(r"^(?P<title>.+?)(?:\s{2,}|\t)\s*" + _MONTH + r"\s+\d{4}\b", re.IGNORECASE)
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def master_roles(master_resume: str) -> list[tuple[str, str]]:
+    """(employer, title) pairs from "Employer   City" / "Title   Month Year" lines."""
+    lines = [ln.rstrip() for ln in (master_resume or "").splitlines()]
+    roles = []
+    for i, line in enumerate(lines):
+        m = _ROLE_LINE.match(line.strip())
+        if m and i:
+            employer = re.split(r"\s{2,}|\t|\s*\(", lines[i - 1].strip())[0]
+            if employer:
+                roles.append((employer, m.group("title").strip()))
+    return roles
+
+
+def role_title_errors(resume: str, master_resume: str) -> list[str]:
+    """Every employer on the resume keeps its title exactly as the master resume has it."""
+    have = _plain(resume)
+    return [f'Job title at {employer} must read exactly "{title}".'
+            for employer, title in master_roles(master_resume)
+            if _plain(employer) in have and _plain(title) not in have]
+
+
 def qualification_errors(text: str, profile: dict, master_resume: str) -> list[str]:
     """Errors for claims that exceed the profile's years or the resume's degrees."""
     errors: list[str] = revenue_wording_errors(text, master_resume)

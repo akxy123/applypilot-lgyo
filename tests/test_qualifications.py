@@ -102,3 +102,22 @@ def test_revenue_wording_must_match_the_resume():
         assert qualification_errors(bad, {}, master), bad
     assert qualification_errors("I closed $410,000 in closed-won revenue.", {}, master) == []
     assert qualification_errors("I closed $410,000 against a quota.", {}, master) == []
+
+
+ROLES = """Jordan Sample
+Acme Analytics        Springfield
+Account Executive        August 2022 - August 2023
+* Sold software.
+Globex (Widgets)        Remote
+Co-Founder - Sales & Marketing        July 2016 - October 2018
+"""
+
+
+def test_role_titles_must_match():
+    from applypilot.scoring.qualifications import master_roles, role_title_errors
+    assert master_roles(ROLES) == [("Acme Analytics", "Account Executive"),
+                                   ("Globex", "Co-Founder - Sales & Marketing")]
+    good = "Account Executive at Acme Analytics\nCo-Founder, Sales & Marketing at Globex"
+    assert role_title_errors(good, ROLES) == []
+    errors = role_title_errors("Account Executive at Acme Analytics\nGlobex - Co-Founder, Brand", ROLES)
+    assert len(errors) == 1 and "Globex" in errors[0]

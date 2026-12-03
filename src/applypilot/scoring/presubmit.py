@@ -142,7 +142,7 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     """Run every pre-submit check on one job's package."""
     from applypilot.scoring.header_title import header_title
     from applypilot.scoring.package_id import path_owned_by_other_job
-    from applypilot.scoring.qualifications import qualification_errors
+    from applypilot.scoring.qualifications import qualification_errors, role_title_errors
     from applypilot.scoring.skills_allowlist import load_allowlist, normalize_skill
     from applypilot.scoring.tailor import display_company
     from applypilot.scoring.validator import job_boards_named
@@ -227,6 +227,10 @@ def check_package(conn, job: dict, profile: dict, master_resume: str,
     for name, text in outputs:
         for err in qualification_errors(text, profile, master_resume):
             reasons.append(f"qualifications: {name}: {err}")
+
+    # job titles
+    if resume:
+        reasons.extend(f"titles: {e}" for e in role_title_errors(resume, master_resume))
 
     # portfolio
     if portfolio_required(job, settings):

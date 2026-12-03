@@ -22,7 +22,7 @@ from applypilot.database import get_connection, get_jobs_by_stage, transition_st
 from applypilot.llm import get_client
 from applypilot.scoring.header_title import header_title
 from applypilot.scoring.package_id import package_prefix, path_owned_by_other_job
-from applypilot.scoring.qualifications import qualification_errors, qualifications_prompt_block
+from applypilot.scoring.qualifications import qualification_errors, qualifications_prompt_block, role_title_errors
 from applypilot.scoring.skills_allowlist import (
     ALLOWLIST_FILE_NAME,
     allowed_skills_text,
@@ -115,6 +115,8 @@ EDUCATION: Copy every school from the ORIGINAL RESUME's education section — on
 - Do NOT invent work, companies, degrees, or certifications
 - Do NOT change real numbers ({metrics_str})
 - Preserved companies: {companies_str} -- names stay as-is
+- Job titles and dates: copy each exactly as the original has it. Never shorten or rename a title,
+  and keep every paid or founder role under experience, not under projects.
 - Preserved school: {school}
 - Must fit 1 page.
 
@@ -535,6 +537,7 @@ def tailor_resume(
 
         # Years and education must not exceed the candidate's real values (Fix 6).
         qual_errors = qualification_errors(tailored, profile, resume_text)
+        qual_errors += role_title_errors(tailored, resume_text)
         if qual_errors:
             report["validator"] = {"passed": False, "errors": qual_errors,
                                    "warnings": validation.get("warnings", [])}
