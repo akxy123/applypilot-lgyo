@@ -14,105 +14,22 @@ def _job(title="Senior Software Engineer", location="Remote", description="US-re
     return {"title": title, "location": location, "full_description": description}
 
 
-# ── Seniority rejects ───────────────────────────────────────────────
-
-def test_junior_title_rejected():
-    assert _check_ineligible(_job(title="Junior Software Engineer")) is not None
-
-
-def test_intern_title_rejected():
-    assert _check_ineligible(_job(title="Platform Engineering Intern")) is not None
-
-
-def test_internship_title_rejected():
-    assert _check_ineligible(_job(title="Software Engineering Internship")) is not None
-
-
-def test_fresher_title_rejected():
-    assert _check_ineligible(_job(title="Fresher Software Engineer")) is not None
-
-
-def test_entry_level_title_rejected():
-    assert _check_ineligible(_job(title="Software Engineer I - Entry Level")) is not None
-
-
-def test_new_grad_title_rejected():
-    assert _check_ineligible(_job(title="New Grad Software Engineer")) is not None
-
-
-def test_trainee_title_rejected():
-    assert _check_ineligible(_job(title="Software Engineer Trainee")) is not None
-
-
-def test_apprentice_title_rejected():
-    assert _check_ineligible(_job(title="Software Apprentice")) is not None
-
-
-# ── Sales-adjacency rejects ─────────────────────────────────────────
-
-def test_sales_engineer_rejected():
-    assert _check_ineligible(_job(title="Senior Sales Engineer")) is not None
-
-
-def test_solutions_engineer_rejected():
-    assert _check_ineligible(_job(title="Solutions Engineer")) is not None
-
-
-def test_presales_rejected():
-    assert _check_ineligible(_job(title="Senior Presales Engineer")) is not None
-
-
-def test_customer_success_engineer_rejected():
-    assert _check_ineligible(_job(title="Senior Customer Success Engineer")) is not None
-
-
-# ── Additional safe patterns (validated 2026-04-23 round 2) ─────────
-
-def test_graduate_title_rejected():
-    assert _check_ineligible(_job(title="Graduate Developer")) is not None
-    assert _check_ineligible(_job(title="Graduate Software Engineer")) is not None
-
-
-def test_recruiter_title_rejected():
-    assert _check_ineligible(_job(title="Technical Recruiter")) is not None
-    assert _check_ineligible(_job(title="Senior Talent Acquisition Partner")) is not None
-
-
-def test_account_manager_title_rejected():
-    assert _check_ineligible(_job(title="Senior Account Manager")) is not None
-    assert _check_ineligible(_job(title="Enterprise Account Executive")) is not None
-
-
-def test_designer_title_rejected():
-    assert _check_ineligible(_job(title="Senior UX Designer")) is not None
-    assert _check_ineligible(_job(title="Product Designer")) is not None
-    assert _check_ineligible(_job(title="Graphic Designer")) is not None
-
-
-def test_mobile_only_title_rejected():
-    assert _check_ineligible(_job(title="Senior Android Engineer")) is not None
-    assert _check_ineligible(_job(title="iOS Engineer")) is not None
-    assert _check_ineligible(_job(title="Mobile Engineer")) is not None
-
-
-def test_legacy_stack_title_rejected():
-    assert _check_ineligible(_job(title="Salesforce Developer")) is not None
-    assert _check_ineligible(_job(title="Apex Developer")) is not None
-    assert _check_ineligible(_job(title="Mainframe Engineer (COBOL)")) is not None
-    assert _check_ineligible(_job(title="Senior TIBCO Developer")) is not None
-
-
-def test_senior_backend_python_not_rejected():
-    """Ensure backend/platform engineer titles stay clean."""
-    assert _check_ineligible(_job(title="Senior Backend Engineer, Python")) is None
-    assert _check_ineligible(_job(title="Staff Platform Engineer - Go")) is None
-    assert _check_ineligible(_job(title="Principal Software Engineer")) is None
-
+# Role, title and seniority filtering is no longer hard-coded here: it comes
+# from the user's searches.yaml exclude_titles and red-flag rules (see
+# test_red_flags.py and test_scorer_profile_driven.py). Only explicit
+# non-US hiring restrictions remain, applied to a US-based candidate.
 
 # ── Regional sales tags ─────────────────────────────────────────────
 
 def test_latam_in_title_rejected():
     assert _check_ineligible(_job(title="Account Manager, LATAM")) is not None
+
+
+def test_role_titles_are_not_rejected():
+    """No role is rejected for being sales, design, junior, etc."""
+    for title in ("Enterprise Account Executive", "Product Designer", "Junior Software Engineer",
+                  "Solutions Engineer", "Technical Recruiter", "Salesforce Developer"):
+        assert _check_ineligible(_job(title=title)) is None, title
 
 
 def test_mena_in_title_rejected():

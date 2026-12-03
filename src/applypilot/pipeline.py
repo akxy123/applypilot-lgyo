@@ -281,6 +281,9 @@ def _run_enrich(workers: int = 1) -> dict:
         return {"status": f"error: {e}"}
 
 
+from applypilot.claude_code import UsageLimitReached
+
+
 def _run_score(workers: int = 1, max_age_days: int | None = None) -> dict:
     """Stage: LLM scoring — assign fit scores 1-10."""
     from applypilot.config import DEFAULTS
@@ -288,8 +291,12 @@ def _run_score(workers: int = 1, max_age_days: int | None = None) -> dict:
         max_age_days = DEFAULTS["max_job_age_days"]
     try:
         from applypilot.scoring.scorer import run_scoring
-        run_scoring(workers=workers, max_age_days=max_age_days)
+        out = run_scoring(workers=workers, max_age_days=max_age_days)
+        if out.get("stopped"):
+            return {"status": f"usage_limit: {out['stopped']}"}
         return {"status": "ok"}
+    except UsageLimitReached as e:
+        return {"status": f"usage_limit: {e}"}
     except Exception as e:
         log.exception("Scoring failed: %s", e)
         return {"status": f"error: {e}"}
@@ -308,6 +315,8 @@ def _run_tailor(min_score: int | None = None, max_age_days: int | None = None,
         run_tailoring(min_score=min_score, max_age_days=max_age_days,
                       limit=limit, workers=workers, doc_format=doc_format)
         return {"status": "ok"}
+    except UsageLimitReached as e:
+        return {"status": f"usage_limit: {e}"}
     except Exception as e:
         log.exception("Tailoring failed: %s", e)
         return {"status": f"error: {e}"}
@@ -326,6 +335,8 @@ def _run_cover(min_score: int | None = None, max_age_days: int | None = None,
         run_cover_letters(min_score=min_score, max_age_days=max_age_days,
                           limit=limit, workers=workers, doc_format=doc_format)
         return {"status": "ok"}
+    except UsageLimitReached as e:
+        return {"status": f"usage_limit: {e}"}
     except Exception as e:
         log.exception("Cover letter generation failed: %s", e)
         return {"status": f"error: {e}"}
@@ -633,6 +644,9 @@ def _run_sequential(
             errors[name] = status
 
         console.print(f"\n  Stage '{name}' completed in {elapsed:.1f}s — {status}")
+        if str(status).startswith("usage_limit"):
+            console.print(f"\n  [red]Stopping: Claude {status.split(': ', 1)[1]}[/red]")
+            break
 
     total_elapsed = time.time() - pipeline_start
     return {"stages": results, "errors": errors, "elapsed": total_elapsed}

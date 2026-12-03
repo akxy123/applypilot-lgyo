@@ -124,9 +124,15 @@ def test_screen_jobs_persists_and_scorer_never_sees_skips(tmp_db, seed_job, monk
     monkeypatch.setattr(scorer, "RESUME_PATH", tmp_path / "resume.txt")
     (tmp_path / "resume.txt").write_text("Jordan Sample", encoding="utf-8")
     monkeypatch.setattr("applypilot.config.load_profile", lambda: PROFILE)
+    monkeypatch.setattr(scorer, "load_profile", lambda: PROFILE)
     scored = []
-    monkeypatch.setattr(scorer, "score_job", lambda r, j: scored.append(j["url"]) or
-                        {"score": 7, "keywords": "", "reasoning": "ok", "eligibility": "eligible"})
+
+    def fake_batch(resume, jobs, profile=None):
+        scored.extend(j["url"] for j in jobs)
+        return [{"score": 7, "keywords": "", "reasoning": "ok", "eligibility": "eligible",
+                 "url": j["url"]} for j in jobs]
+
+    monkeypatch.setattr(scorer, "score_batch", fake_batch)
 
     scorer.run_scoring()
 
