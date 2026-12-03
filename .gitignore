@@ -53,8 +53,6 @@ Thumbs.db
 
 # Claude Code
 .claude/
-# CLAUDE.md is machine/user-specific — copy CLAUDE.md.example to customize
-CLAUDE.md
 
 # Personal config and generated outputs (lgyo fork)
 .env

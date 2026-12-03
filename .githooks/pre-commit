@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Private-terms check: blocks a commit whose staged additions (or file names)
+# contain any term from a personal blocklist kept OUTSIDE the repo.
+#
+# Blocklist: ~/.applypilot/private_terms.txt, one term per line (override the
+# path with APPLYPILOT_PRIVATE_TERMS). Matching is case-insensitive and whole-word.
+# On a match it prints the file name only, never the term.
+# No blocklist file -> the check is skipped, so other contributors aren't blocked.
+set -eu
+
+TERMS="${APPLYPILOT_PRIVATE_TERMS:-$HOME/.applypilot/private_terms.txt}"
+if [ ! -s "$TERMS" ]; then
+  echo "pre-commit: no private-terms list at $TERMS, skipping private-terms check"
+  exit 0
+fi
+
+PY=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then
+    PY="$cand"; break
+  fi
+done
+if [ -z "$PY" ]; then
+  echo "pre-commit: private-terms list found but no working Python, refusing to commit" >&2
+  exit 1
+fi
+
+exec "$PY" -I - "$TERMS" <<'PY'
+import re, subprocess, sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    terms = [t.strip() for t in fh if t.strip()]
+if not terms:
+    sys.exit(0)
+
+# Whole word: the term may not touch a letter, digit or underscore on either side.
+pattern = re.compile(
+    "|".join(r"(?<![0-9A-Za-z_])" + re.escape(t) + r"(?![0-9A-Za-z_])" for t in terms),
+    re.IGNORECASE,
+)
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace").stdout
+
+hits = set()
+for path in git("diff", "--cached", "--name-only", "-z").split("\0"):
+    if path and pattern.search(path):
+        hits.add(path + " (file name)")
+
+current = None
+for line in git("diff", "--cached", "-U0", "--no-color", "--no-ext-diff").splitlines():
+    if line.startswith("+++ "):
+        current = line[6:] if line.startswith("+++ b/") else line[4:]
+    elif line.startswith("+") and current and pattern.search(line[1:]):
+        hits.add(current)
+
+if hits:
+    print("pre-commit: BLOCKED, staged changes contain private terms in:", file=sys.stderr)
+    for h in sorted(hits):
+        print("  " + h, file=sys.stderr)
+    print("Remove them, or bypass with --no-verify if this is a false positive.", file=sys.stderr)
+    sys.exit(1)
+PY
