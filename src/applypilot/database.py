@@ -359,6 +359,10 @@ _ALL_COLUMNS: dict[str, str] = {
     "red_flag_rule": "TEXT",
     "red_flag_detail": "TEXT",
     "red_flag_checked_at": "TEXT",
+    # Pre-submit check (scoring/presubmit.py): 'pass' | 'fail' | NULL
+    "presubmit_status": "TEXT",
+    "presubmit_reasons": "TEXT",
+    "presubmit_at": "TEXT",
 }
 
 

@@ -1653,10 +1653,17 @@ def acquire_job(target_url: str | None = None,
                 ),
             )
 
-            # Pick first candidate whose company is under cap AND ATS lane is free.
+            # Pick first candidate whose company is under cap AND ATS lane is free
+            # AND whose package passes the pre-submit check (Fix 8).
+            from applypilot.scoring.presubmit import presubmit_ok
             row = None
             for cand in candidates:
                 if over_cap(dict(cand)):
+                    continue
+                ok, reasons = presubmit_ok(conn, dict(cand))
+                if not ok:
+                    logger.info("acquire_job: refusing %s, pre-submit check failed: %s",
+                                (cand["title"] or "")[:50], "; ".join(reasons))
                     continue
                 ats = detect_ats(cand["application_url"] or cand["url"] or "")
                 if ats is not None and ats in active_ats:
@@ -1669,6 +1676,16 @@ def acquire_job(target_url: str | None = None,
                     "acquire_job: all %d candidates blocked (ATS lanes=%s, cap-blocked companies present)",
                     len(candidates), active_ats,
                 )
+
+        if row and target_url:
+            # An explicitly targeted job is checked too: a failing package is
+            # never handed to the apply agent (Fix 8).
+            from applypilot.scoring.presubmit import presubmit_ok
+            ok, reasons = presubmit_ok(conn, dict(row))
+            if not ok:
+                logger.warning("acquire_job: refusing %s, pre-submit check failed: %s",
+                               (row["title"] or "")[:50], "; ".join(reasons))
+                row = None
 
         if not row:
             conn.rollback()

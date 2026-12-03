@@ -492,6 +492,16 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     log.info("Cover letters done in %.1fs: %d generated, %d rejected by validation, %d errors",
              elapsed, saved, rejected, error_count)
 
+    # Verify every finished package before apply can pick it up (Fix 8).
+    try:
+        from applypilot.scoring.presubmit import run_presubmit
+        checked = run_presubmit(conn)
+        failed = sum(1 for r in checked if not r.passed)
+        log.info("Pre-submit check: %d passed, %d failed (see presubmit_report.md)",
+                 len(checked) - failed, failed)
+    except Exception:
+        log.exception("Pre-submit check failed to run; apply re-checks each job before use")
+
     return {
         "generated": saved,
         "rejected": rejected,

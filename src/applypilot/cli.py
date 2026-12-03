@@ -659,6 +659,28 @@ def track(
 
 
 @app.command()
+def check() -> None:
+    """Run the pre-submit check on every application package and write the report."""
+    _bootstrap()
+
+    from applypilot.config import APP_DIR
+    from applypilot.scoring.presubmit import REPORT_FILE_NAME, run_presubmit
+
+    results = run_presubmit()
+    if not results:
+        console.print("No application packages to check.")
+        return
+    failed = [r for r in results if not r.passed]
+    console.print(f"Pre-submit: [green]{len(results) - len(failed)} passed[/green], "
+                  f"[red]{len(failed)} failed[/red]. Failed packages are never submitted.")
+    for r in failed:
+        console.print(f"  [red]FAIL[/red] {r.title[:60]}")
+        for reason in r.reasons:
+            console.print(f"       - {reason}")
+    console.print(f"Report: {APP_DIR / REPORT_FILE_NAME}")
+
+
+@app.command()
 def dashboard() -> None:
     """Generate and open the HTML dashboard in your browser."""
     _bootstrap()

@@ -32,6 +32,13 @@ def tmp_db(tmp_path, monkeypatch):
     db_file = tmp_path / "applypilot.db"
     monkeypatch.setattr(config, "DB_PATH", db_file)
     monkeypatch.setattr(config, "APP_DIR", tmp_path)
+    # Every user file resolves under tmp_path so tests never read or write
+    # the real ~/.applypilot (profile, resume, searches, generated output).
+    for name, rel in (("PROFILE_PATH", "profile.json"), ("RESUME_PATH", "resume.txt"),
+                      ("RESUME_PDF_PATH", "resume.pdf"), ("SEARCH_CONFIG_PATH", "searches.yaml"),
+                      ("ENV_PATH", ".env"), ("TAILORED_DIR", "tailored_resumes"),
+                      ("COVER_LETTER_DIR", "cover_letters"), ("LOG_DIR", "logs")):
+        monkeypatch.setattr(config, name, tmp_path / rel)
     # database.DB_PATH is imported by-name at module load, so patching only
     # config.DB_PATH leaves database.DB_PATH pointing at the real DB.
     monkeypatch.setattr(database, "DB_PATH", db_file)
@@ -62,6 +69,24 @@ def tmp_db(tmp_path, monkeypatch):
                 conn.close()
             except Exception:
                 pass
+
+
+@pytest.fixture(autouse=True)
+def _presubmit_passes(request, monkeypatch):
+    """Apply-selection tests that are not about the pre-submit check get a
+    passing check, since their seeded jobs have no real package files.
+    Mark a test ``@pytest.mark.real_presubmit`` to run the real check."""
+    if request.node.get_closest_marker("real_presubmit"):
+        return
+    try:
+        from applypilot.scoring import presubmit
+    except ImportError:
+        return
+    monkeypatch.setattr(presubmit, "presubmit_ok", lambda conn, job: (True, []))
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "real_presubmit: run the real pre-submit check")
 
 
 @pytest.fixture
