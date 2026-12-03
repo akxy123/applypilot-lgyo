@@ -92,3 +92,9 @@ def test_a_pay_notice_is_not_a_hiring_limit(text):
 def test_more_nationwide_wording(text):
     assert regions.remote_region_problem(job("Boston, MA (Remote)", text), WEST) is None
     assert regions.remote_region_problem(job("Remote", text, title="Designer, East Region"), WEST) is None
+
+
+def test_a_posting_not_read_yet_is_not_judged():
+    unread = {"title": "Designer", "location": "Boston, MA (Remote)", "full_description": None}
+    assert regions.remote_region_problem(unread, WEST) is None
+    assert regions.remote_region_problem(dict(unread, full_description="Join our studio."), WEST)
