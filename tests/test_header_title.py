@@ -13,8 +13,8 @@ DATA = {"title": "Account Engineer", "summary": "S.", "skills": {"Sales": "Prosp
 
 @pytest.mark.parametrize(("raw", "clean"), [
     ("\U0001F680 Account Executive | Remote", "Account Executive"),
-    ("Remote High-Ticket Closer (Inbound Leads Only) \u2013 $12K\u2013$15K Offer",
-     "Remote High-Ticket Closer"),
+    ("Field Sales Rep (Weekends Optional) \u2013 $1K Sign-On",
+     "Field Sales Rep"),
     ("Account Executive - Acme Analytics", "Account Executive"),
     ("Sr. Account Executive, SMB!!", "Sr Account Executive SMB"),
     ("R&D Sales/Marketing Lead", "R&D Sales/Marketing Lead"),
@@ -53,5 +53,5 @@ def test_invalid_mode_rejected():
 
 def test_literal_escaped_emoji_removed():
     """Some scrapers store emoji as escape text; it must not reach the header."""
-    assert clean_posting_title(r"B2B Account Executive! 🚀") == "B2B Account Executive"
+    assert clean_posting_title(r"Globex Growth Lead! 🌟") == "Globex Growth Lead"
     assert clean_posting_title(r"Closer \U0001F680 | Remote") == "Closer"
